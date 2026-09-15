@@ -1,0 +1,21 @@
+/config.json
+/db/
+/data/
+/logs/
+/nginx_web_ui
+/server
+/web/node_modules/
+/web/dist/
+/build/
+.DS_Store
+/DEPLOYMENT_GAINCHILL_PROXY_SERVER.md
+
+# 本地说明、历史备份及开发配置不发布。
+*.md
+*.bundle
+*.log
+.env
+.env.*
+config.*.json
+!config.example.json
+.history

@@ -1,0 +1,19 @@
+{
+  "user_admin": "",
+  "local_mode": false,
+  "public_ip": "",
+  "cloudflare": {"enabled": false, "api_token": "", "account_id": "", "proxied": true, "ttl": 1},
+  "server": {"host": "0.0.0.0", "port": 8080},
+  "nginx": {
+    "config_dir": "/etc/nginx/conf.d/nginx_web_ui",
+    "test_command": "nginx -t",
+    "reload_command": "systemctl reload nginx",
+    "restart_command": "systemctl restart nginx",
+    "auto_reload": true,
+    "timeout_seconds": 30
+  },
+  "storage": {"db_dir": "./db", "wwwroot": "/data/wwwroot", "upload_dir": "./data/uploads", "tmp_dir": "./data/tmp"},
+  "session": {"expire_hours": 24, "secure": false},
+  "upload": {"max_size_mb": 200, "max_files": 10000, "max_expanded_mb": 1024},
+  "log": {"file": "./logs/nginx_web_ui.log"}
+}

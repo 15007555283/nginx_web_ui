@@ -1,0 +1,24 @@
+{
+  "name": "nginx-web-ui",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vue-tsc --noEmit && vite build",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@iconify/vue": "5.0.1",
+    "naive-ui": "2.44.1",
+    "pinia": "3.0.3",
+    "vue": "3.5.41",
+    "vue-router": "4.5.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "5.2.1",
+    "typescript": "5.7.3",
+    "vite": "6.4.3",
+    "vue-tsc": "3.3.9"
+  }
+}
