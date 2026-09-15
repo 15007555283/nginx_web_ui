@@ -12,6 +12,7 @@
 
 # 本地说明、历史备份及开发配置不发布。
 *.md
+!/README.md
 *.bundle
 *.log
 .env
