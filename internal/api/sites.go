@@ -59,7 +59,7 @@ func (a *App) siteRoutes(r *gin.Engine) {
 	save := func(c *gin.Context) {
 		a.siteSaveMu.Lock()
 		defer a.siteSaveMu.Unlock()
-		var in site.Input
+		in := site.Input{SSL: c.Request.Method == http.MethodPost && a.Config.Cloudflare.Active()}
 		if !Decode(c, &in) {
 			return
 		}

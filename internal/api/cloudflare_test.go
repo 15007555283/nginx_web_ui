@@ -22,7 +22,9 @@ func TestCloudflareSaveFailureCanRetry(t *testing.T) {
 	}
 	// 使用无效源站IP模拟同步失败，不发出真实网络请求。
 	a.Config.Cloudflare.APIToken = "test-token"
-	w := request(t, r, "POST", "/api/sites", in, cookie)
+	w := request(t, r, "POST", "/api/sites", map[string]string{
+		"name": in.Name, "primary_domain": in.PrimaryDomain, "type": in.Type,
+	}, cookie)
 	expect(t, w, 502)
 	var result struct {
 		Data site.Site `json:"data"`

@@ -32,7 +32,7 @@ const initial = (): SiteInput => ({
   primary_domain: "",
   type: "redirect",
   redirect_url: "",
-  ssl: false,
+  ssl: true,
 });
 const form = reactive<SiteInput>(initial()),
   filtered = computed(() =>
@@ -83,6 +83,8 @@ async function save() {
   try {
     const body = {
       ...form,
+      // 新建时由服务端按 Cloudflare 配置决定是否启用灵活模式。
+      ssl: !editing.value && form.ssl ? undefined : form.ssl,
     };
     await api(
       editing.value ? "/sites/" + editing.value.id : "/sites",
@@ -347,7 +349,7 @@ onMounted(load);
       ><n-form-item label="Cloudflare SSL（灵活模式）"
         ><n-switch v-model:value="form.ssl"
       /></n-form-item>
-      <n-alert type="info" class="mb">配置 Cloudflare 后，保存会自动将主域名解析到 config 中的源站 IP。开启 SSL 会启用代理，并将该域名所属整个 Zone 的 SSL 模式设为灵活；关闭 SSL 开关时，代理状态仍按 cloudflare.proxied 配置。站点保存后默认启用，仅保留主域名。</n-alert>
+      <n-alert type="info" class="mb">启用 Cloudflare 后，新建站点默认开启代理，并将主域名所属整个 Zone 的 SSL 模式设为灵活。关闭开关后，保存时仅同步解析，代理状态按 cloudflare.proxied 配置。未启用 Cloudflare 时，新建站点会跳过同步。</n-alert>
       <div class="form-actions">
         <n-button @click="show = false">取消</n-button
         ><n-button type="primary" attr-type="submit" :loading="busy"
