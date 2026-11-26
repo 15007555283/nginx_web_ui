@@ -90,6 +90,56 @@ func TestChangeOneRedirectRule(t *testing.T) {
 	}
 }
 
+func TestLegacyDefaultAndNamedRows(t *testing.T) {
+	a, r := testApp(t)
+	credentials := map[string]string{"username": "admin", "password": "password123"}
+	expect(t, request(t, r, "POST", "/api/auth/init", credentials, nil), 200)
+	login := request(t, r, "POST", "/api/auth/login", credentials, nil)
+	cookie := login.Result().Cookies()[0]
+	legacy := site.Input{
+		Name: "旧名称", Type: "redirect", PrimaryDomain: "example.com", Enabled: true,
+		RedirectURL: "https://default.example/",
+		RedirectRules: []site.RedirectRule{
+			{Path: "/10009", Target: "https://one.example/"},
+			{Path: "/10010", Target: "https://two.example/"},
+		},
+	}
+	s, err := a.Nginx.Save(context.Background(), "", legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/sites/" + s.ID
+	defaultURL := base + "/default-redirect"
+	route := base + "/redirect-rule?path=/10010"
+	named := site.RedirectRule{Name: "10010_PWA", Path: "/10010", Target: "https://updated.example/"}
+	expect(t, request(t, r, "PUT", route, named, cookie), 200)
+	// 不识别名称字段的客户端也能继续保存目标，不能抹掉名称。
+	expect(t, request(t, r, "PUT", route, map[string]string{"path": named.Path, "target": named.Target}, cookie), 200)
+	expect(t, request(t, r, "PUT", defaultURL, map[string]string{"name": "默认站点", "target": "https://fallback.example/"}, cookie), 200)
+	check := func(fallback string) {
+		t.Helper()
+		v, err := a.Sites.Get(s.ID)
+		wantFirst := site.RedirectRule{Name: "旧名称", Path: "/10009", Target: "https://one.example/"}
+		if err != nil || v.RedirectURL != fallback || !slices.Equal(v.RedirectRules, []site.RedirectRule{wantFirst, named}) {
+			t.Fatal("独立行的名称或跳转有误", v, err)
+		}
+	}
+	check("https://fallback.example/")
+	expect(t, request(t, r, "DELETE", defaultURL, nil, cookie), 200)
+	check("")
+	config, err := os.ReadFile(filepath.Join(a.Config.Nginx.ConfigDir, s.PrimaryDomain+".conf"))
+	if err != nil || !strings.Contains(string(config), "return 404;") || strings.Count(string(config), "return 302") != 2 {
+		t.Fatal("清理默认跳转后的 Nginx 配置有误", string(config), err)
+	}
+	expect(t, request(t, r, "DELETE", defaultURL, nil, cookie), 404)
+	manual := site.Input{Name: "手动创建", PrimaryDomain: s.PrimaryDomain, Type: "redirect", RedirectURL: "https://manual.example/"}
+	expect(t, request(t, r, "POST", "/api/sites", manual, cookie), 200)
+	expect(t, request(t, r, "POST", "/api/sites", manual, cookie), 409)
+	check(manual.RedirectURL)
+	expect(t, request(t, r, "DELETE", base+"?confirm_version="+url.QueryEscape(s.UpdatedAt.Format(time.RFC3339Nano)), nil, cookie), 409)
+	check(manual.RedirectURL)
+}
+
 func TestFinalPathDNSCleanup(t *testing.T) {
 	a, r := testApp(t)
 	credentials := map[string]string{"username": "admin", "password": "password123"}

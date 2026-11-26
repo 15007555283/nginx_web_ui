@@ -4,9 +4,13 @@ import { NAlert, NButton, NFormItem, NInput, NModal } from "naive-ui";
 import { api, redirectRuleURL } from "../api";
 import type { RedirectRule, Site } from "../types";
 
-const props = defineProps<{ site: Site; rule: RedirectRule }>();
-const emit = defineEmits<{ close: []; saved: [] }>();
-const draft = reactive({ ...props.rule });
+const props = defineProps<{ site: Site; rule: RedirectRule | null }>();
+const emit = defineEmits<{ close: []; saved: []; settings: [] }>();
+const draft = reactive({
+  name: props.rule?.name || props.site.name,
+  path: props.rule?.path ?? "",
+  target: props.rule?.target ?? props.site.redirect_url,
+});
 const saving = shallowRef(false);
 const error = shallowRef("");
 
@@ -15,7 +19,11 @@ async function save() {
   saving.value = true;
   error.value = "";
   try {
-    await api(redirectRuleURL(props.site.id, props.rule.path), "PUT", draft);
+    if (props.rule) {
+      await api(redirectRuleURL(props.site.id, props.rule.path), "PUT", draft);
+    } else {
+      await api("/sites/" + props.site.id + "/default-redirect", "PUT", { name: draft.name, target: draft.target });
+    }
     emit("saved");
   } catch (e) {
     error.value = (e as Error).message;
@@ -26,11 +34,14 @@ async function save() {
 </script>
 
 <template>
-  <n-modal :show="true" preset="card" title="编辑路径" class="form-modal !mt-30"
+  <n-modal :show="true" preset="card" title="编辑站点" class="form-modal !mt-30"
     :closable="!saving" :mask-closable="!saving" :close-on-esc="!saving" @update:show="emit('close')">
     <form @submit.prevent="save">
-      <p class="domain">{{ site.primary_domain }}{{ rule.path }}</p>
-      <n-form-item label="来源路径">
+      <p class="domain">{{ site.primary_domain }}{{ rule?.path }}</p>
+      <n-form-item label="站点名称">
+        <n-input v-model:value="draft.name" :disabled="saving" maxlength="120" placeholder="例如：10009_PWA" />
+      </n-form-item>
+      <n-form-item v-if="rule" label="来源路径">
         <n-input v-model:value="draft.path" :disabled="saving" placeholder="/10009" />
       </n-form-item>
       <n-form-item label="跳转目标地址">
@@ -38,8 +49,9 @@ async function save() {
       </n-form-item>
       <n-alert v-if="error" type="error">{{ error }}</n-alert>
       <div class="form-actions">
+        <n-button quaternary :disabled="saving" @click="emit('settings')">域名设置</n-button>
         <n-button :disabled="saving" @click="emit('close')">取消</n-button>
-        <n-button type="primary" attr-type="submit" :loading="saving">保存路径</n-button>
+        <n-button type="primary" attr-type="submit" :loading="saving" :disabled="!draft.name.trim()">保存站点</n-button>
       </div>
     </form>
   </n-modal>

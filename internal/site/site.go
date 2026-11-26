@@ -14,6 +14,7 @@ import (
 )
 
 type RedirectRule struct {
+	Name   string `json:"name,omitempty"`
 	Path   string `json:"path"`
 	Target string `json:"target"`
 }
@@ -111,6 +112,10 @@ func Validate(in Input) (Input, error) {
 		}
 		paths := make(map[string]bool, len(in.RedirectRules))
 		for i, rule := range in.RedirectRules {
+			in.RedirectRules[i].Name = strings.TrimSpace(rule.Name)
+			if len(in.RedirectRules[i].Name) > 120 {
+				return in, fmt.Errorf("第 %d 条路径的站点名称不能超过 120 字节", i+1)
+			}
 			if !pathPattern.MatchString(rule.Path) || len(rule.Path) > 4096 || strings.Contains(rule.Path, "//") || strings.Contains(rule.Path+"/", "/./") || strings.Contains(rule.Path+"/", "/../") {
 				return in, fmt.Errorf("第 %d 条来源路径无效，请填写以 / 开头的路径，例如 /10009", i+1)
 			}
@@ -221,6 +226,20 @@ func Prepare(rows []Site, id string, in Input) (Site, error) {
 			out.CreatedAt = v.CreatedAt
 			if v.PrimaryDomain != in.PrimaryDomain {
 				return out, errors.New("主域名不可修改，请删除后重建")
+			}
+			// 旧客户端可能只提交路径和目标。沿用对应行原来的名称，包括旧记录继承的站点名。
+			names := make(map[string]string, len(v.RedirectRules))
+			for _, rule := range v.RedirectRules {
+				name := rule.Name
+				if name == "" && v.Name != out.Name {
+					name = v.Name
+				}
+				names[rule.Path] = name
+			}
+			for i, rule := range out.RedirectRules {
+				if rule.Name == "" {
+					out.RedirectRules[i].Name = names[rule.Path]
+				}
 			}
 			continue
 		}

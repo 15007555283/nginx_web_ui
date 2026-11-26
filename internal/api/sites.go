@@ -85,8 +85,13 @@ func (a *App) siteRoutes(r *gin.Engine) {
 		if !Decode(c, &in) {
 			return
 		}
-		if id == "" && in.Type == "redirect" && len(in.RedirectRules) == 1 && in.RedirectURL == "" {
-			if a.appendExistingSitePath(c, in.PrimaryDomain, in.RedirectRules[0]) {
+		if id == "" && in.Type == "redirect" {
+			pathOnly := len(in.RedirectRules) == 1 && in.RedirectURL == ""
+			defaultOnly := len(in.RedirectRules) == 0 && in.RedirectURL != ""
+			if pathOnly && in.RedirectRules[0].Name == "" {
+				in.RedirectRules[0].Name = in.Name
+			}
+			if (pathOnly || defaultOnly) && a.addRedirectToDomain(c, in) {
 				return
 			}
 		}
@@ -158,6 +163,8 @@ func (a *App) siteRoutes(r *gin.Engine) {
 	g.PUT("/:id", save)
 	g.PUT("/:id/redirect-rule", a.changeRedirectRule)
 	g.DELETE("/:id/redirect-rule", a.changeRedirectRule)
+	g.PUT("/:id/default-redirect", a.changeDefaultRedirect)
+	g.DELETE("/:id/default-redirect", a.changeDefaultRedirect)
 	g.DELETE("/:id", func(c *gin.Context) {
 		a.siteSaveMu.Lock()
 		defer a.siteSaveMu.Unlock()
@@ -167,6 +174,10 @@ func (a *App) siteRoutes(r *gin.Engine) {
 			return
 		}
 		c.Set("audit_target", v.PrimaryDomain)
+		if version := c.Query("confirm_version"); version != "" && version != v.UpdatedAt.Format(time.RFC3339Nano) {
+			Fail(c, 409, "SITE_CHANGED", errors.New("站点已变更，请刷新后重新确认删除"))
+			return
+		}
 		if e := a.Nginx.Delete(c.Request.Context(), v.ID); e != nil {
 			siteError(c, e)
 			return
@@ -224,7 +235,7 @@ func (a *App) changeRedirectRule(c *gin.Context) {
 		}
 		in.RedirectRules = slices.Delete(in.RedirectRules, i, i+1)
 	} else {
-		var rule site.RedirectRule
+		rule := site.RedirectRule{Name: s.RedirectRules[i].Name}
 		if !Decode(c, &rule) {
 			return
 		}
@@ -237,26 +248,77 @@ func (a *App) changeRedirectRule(c *gin.Context) {
 	OK(c, nil)
 }
 
-// 在站点保存锁内查找并追加，避免两次创建请求相互覆盖路径。
-// 没有匹配的主域名时，由原创建流程生成站点并同步解析。
-func (a *App) appendExistingSitePath(c *gin.Context, domain string, rule site.RedirectRule) bool {
+// 默认跳转是列表中独立的一行。删除这一行时，只移除兜底跳转。
+func (a *App) changeDefaultRedirect(c *gin.Context) {
+	a.siteSaveMu.Lock()
+	defer a.siteSaveMu.Unlock()
+	s, err := a.Sites.Get(c.Param("id"))
+	if err != nil {
+		siteError(c, err)
+		return
+	}
+	if s.Type != "redirect" || s.RedirectURL == "" {
+		Fail(c, 404, "DEFAULT_NOT_FOUND", errors.New("该默认跳转已不存在，请刷新列表"))
+		return
+	}
+	c.Set("audit_target", s.PrimaryDomain)
+	in := s.Input()
+	if c.Request.Method == http.MethodDelete {
+		if len(s.RedirectRules) == 0 {
+			Fail(c, 409, "SITE_CHANGED", errors.New("该域名已没有其他路径，请刷新后确认删除站点"))
+			return
+		}
+		in.RedirectURL = ""
+	} else {
+		var body struct {
+			Name   string `json:"name"`
+			Target string `json:"target"`
+		}
+		if !Decode(c, &body) {
+			return
+		}
+		if body.Target == "" {
+			siteError(c, errors.New("请填写跳转目标地址"))
+			return
+		}
+		in.Name, in.RedirectURL = body.Name, body.Target
+	}
+	if _, err := a.Nginx.Save(c.Request.Context(), s.ID, in); err != nil {
+		siteError(c, err)
+		return
+	}
+	OK(c, nil)
+}
+
+// 同一域名追加独立站点行，共用 Nginx 配置和已同步的解析。
+func (a *App) addRedirectToDomain(c *gin.Context, addition site.Input) bool {
 	rows, err := a.Sites.List()
 	if err != nil {
 		siteError(c, err)
 		return true
 	}
 	for _, s := range rows {
-		if !strings.EqualFold(s.PrimaryDomain, domain) {
+		if !strings.EqualFold(s.PrimaryDomain, addition.PrimaryDomain) {
 			continue
 		}
-		c.Set("audit_action", "ADD_SITE_PATH")
-		c.Set("audit_target", s.PrimaryDomain+rule.Path)
+		c.Set("audit_target", s.PrimaryDomain)
 		if s.Type != "redirect" {
-			Fail(c, 409, "SITE_TYPE_CONFLICT", errors.New("该域名已用于静态站点，无法追加跳转路径"))
+			Fail(c, 409, "SITE_TYPE_CONFLICT", errors.New("该域名已用于静态站点，无法添加跳转"))
 			return true
 		}
 		in := s.Input()
-		in.RedirectRules = append(in.RedirectRules, rule)
+		if len(addition.RedirectRules) == 1 {
+			rule := addition.RedirectRules[0]
+			c.Set("audit_action", "ADD_SITE_PATH")
+			c.Set("audit_target", s.PrimaryDomain+rule.Path)
+			in.RedirectRules = append(in.RedirectRules, rule)
+		} else {
+			if s.RedirectURL != "" {
+				Fail(c, 409, "DEFAULT_EXISTS", errors.New("该域名已有默认跳转，请编辑已有站点"))
+				return true
+			}
+			in.Name, in.RedirectURL = addition.Name, addition.RedirectURL
+		}
 		v, err := a.Nginx.Save(c.Request.Context(), s.ID, in)
 		if err != nil {
 			siteError(c, err)

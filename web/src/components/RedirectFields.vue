@@ -18,6 +18,7 @@ const emptyRule = (): RedirectRule => ({ path: "", target: "" });
         <template #create-button-default>添加路径规则</template>
         <template #default="{ index }">
           <div class="rule-fields">
+            <label>站点名称<n-input v-model:value="rules[index].name" maxlength="120" placeholder="默认沿用站点名称" /></label>
             <label>来源路径<n-input v-model:value="rules[index].path" placeholder="/10009" /></label>
             <label>跳转地址<n-input v-model:value="rules[index].target" placeholder="https://target.example.com/page" /></label>
           </div>
@@ -34,7 +35,7 @@ const emptyRule = (): RedirectRule => ({ path: "", target: "" });
 <style scoped>
 .hint { margin: -12px 0 16px; }
 .rules, .rule-fields { display: grid; gap: 8px; width: 100%; min-width: 0; }
-.rule-fields { grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr); }
+.rule-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); }
 .rule-fields label { min-width: 0; }
 @media (max-width: 520px) {
   .rule-fields { grid-template-columns: 1fr; }

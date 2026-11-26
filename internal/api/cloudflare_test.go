@@ -106,7 +106,9 @@ func TestPathRulesReuseCloudflareSync(t *testing.T) {
 	if err != nil || len(rows) != 1 || len(rows[0].RedirectRules) != 2 || dnsWrites != 1 {
 		t.Fatalf("两个路径应共用一个站点和一次 DNS 写入：%+v, %d, %v", rows, dnsWrites, err)
 	}
-	if rows[0].Name != in.Name || rows[0].SSL || !slices.Equal(rows[0].RedirectRules, in.RedirectRules) || requests != before {
+	namedRules := slices.Clone(in.RedirectRules)
+	namedRules[0].Name, namedRules[1].Name = in.Name, second.Name
+	if rows[0].Name != in.Name || rows[0].SSL || rows[0].RedirectURL != "" || !slices.Equal(rows[0].RedirectRules, namedRules) || requests != before {
 		t.Fatal("追加或重复添加路径修改了原配置或调用了 Cloudflare", rows[0], requests)
 	}
 	path := "/api/sites/" + rows[0].ID
@@ -127,7 +129,7 @@ func TestPathRulesReuseCloudflareSync(t *testing.T) {
 	in.RedirectRules = nil
 	expect(t, request(t, r, "PUT", path, in, cookie), 200)
 	saved, err := a.Sites.Get(rows[0].ID)
-	if err != nil || len(saved.RedirectRules) != 1 {
+	if err != nil || len(saved.RedirectRules) != 1 || saved.RedirectRules[0].Name != second.Name {
 		t.Fatal(saved, err)
 	}
 	in.RedirectRules = []site.RedirectRule{}

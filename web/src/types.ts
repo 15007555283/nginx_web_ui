@@ -6,6 +6,7 @@ export interface User {
   created_at: string;
 }
 export interface RedirectRule {
+  name?: string;
   path: string;
   target: string;
 }
@@ -69,6 +70,8 @@ export const actionLabels: Record<string, string> = {
   ADD_SITE_PATH: "添加站点路径",
   UPDATE_SITE_PATH: "编辑站点路径",
   DELETE_SITE_PATH: "删除站点路径",
+  UPDATE_DEFAULT_REDIRECT: "编辑默认跳转",
+  DELETE_DEFAULT_REDIRECT: "删除默认跳转",
   SYNC_SITES: "同步站点",
   UPDATE_SITE: "修改站点",
   DELETE_SITE: "删除站点",

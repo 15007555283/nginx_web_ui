@@ -43,7 +43,7 @@ const initial = (): SiteInput => ({
 const form = reactive<SiteInput>(initial());
 const pendingDNS = ref<{ id: string; domain: string }[]>([]);
 const retryingDNS = ref("");
-const editingPath = shallowRef<{ site: Site; rule: RedirectRule } | null>(null);
+const editingRow = shallowRef<{ site: Site; rule: RedirectRule | null } | null>(null);
 const filtered = computed(() => {
   const entries: { site: Site; rule: RedirectRule | null }[] = [];
   const query = search.value.trim().toLowerCase();
@@ -54,7 +54,7 @@ const filtered = computed(() => {
     for (const rule of rules) entries.push({ site, rule });
   }
   return entries.filter(({ site, rule }) =>
-    (site.name + " " + site.primary_domain + (rule?.path ?? "")).toLowerCase().includes(query),
+    ((rule?.name || site.name) + " " + site.primary_domain + (rule?.path ?? "")).toLowerCase().includes(query),
   );
 });
 const uploadSite = ref<Site | null>(null),
@@ -69,7 +69,7 @@ const sourceAddress = computed(() => {
     path: slash < 0 ? "" : address.slice(slash),
   };
 });
-const appendTo = computed(() => creatingRedirect.value && sourceAddress.value.path
+const appendTo = computed(() => creatingRedirect.value
   ? rows.value.find(s => s.type === "redirect" && s.primary_domain === sourceAddress.value.domain)
   : undefined);
 async function load() {
@@ -90,6 +90,7 @@ async function load() {
   }
 }
 function edit(s: Site | null) {
+  editingRow.value = null;
   editing.value = s;
   Object.assign(
     form,
@@ -99,12 +100,16 @@ function edit(s: Site | null) {
           primary_domain: s.primary_domain,
           type: s.type,
           redirect_url: s.redirect_url,
-          redirect_rules: (s.redirect_rules ?? []).map(rule => ({ ...rule })),
+          redirect_rules: (s.redirect_rules ?? []).map(rule => ({ ...rule, name: rule.name || s.name })),
           ssl: s.ssl ?? false,
         }
       : initial(),
   );
   show.value = true;
+}
+function editRow(s: Site, rule: RedirectRule | null) {
+  if (s.redirect_rules?.length) editingRow.value = { site: s, rule };
+  else edit(s);
 }
 async function save() {
   if (busy.value) return false;
@@ -112,11 +117,17 @@ async function save() {
   try {
     const previousRules = editing.value?.redirect_rules ?? [];
     const rulesChanged = form.redirect_rules.length !== previousRules.length ||
-      form.redirect_rules.some((rule, i) => rule.path !== previousRules[i].path || rule.target !== previousRules[i].target);
+      form.redirect_rules.some((rule, i) => {
+        const previous = previousRules[i];
+        return rule.path !== previous.path || rule.target !== previous.target ||
+          rule.name !== (previous.name || editing.value?.name);
+      });
     const body = {
       ...form,
       // 只改站点设置时让服务端沿用最新规则，避免覆盖其他窗口的路径修改。
-      redirect_rules: editing.value && !rulesChanged ? undefined : form.redirect_rules,
+      redirect_rules: editing.value && !rulesChanged ? undefined : form.redirect_rules.map(rule => ({
+        ...rule, name: rule.name?.trim() || form.name.trim(),
+      })),
       // 新建时由服务端按 Cloudflare 配置决定是否启用灵活模式。
       ssl: !editing.value && form.ssl ? undefined : form.ssl,
     };
@@ -125,17 +136,17 @@ async function save() {
       body.primary_domain = domain;
       body.name = form.name.trim() || domain;
       if (path) {
-        body.redirect_rules = [{ path, target: form.redirect_url }];
+        body.redirect_rules = [{ name: body.name, path, target: form.redirect_url }];
         body.redirect_url = "";
       }
     }
     await api(
-      editing.value ? "/sites/" + editing.value.id : "/sites",
+      editing.value ? "/sites/" + editing.value.id + "?confirm_version=" + encodeURIComponent(editing.value.updated_at) : "/sites",
       editing.value ? "PUT" : "POST",
       body,
     );
     show.value = false;
-    message.success(creatingRedirect.value && sourceAddress.value.path ? "跳转路径已保存" : "站点已保存");
+    message.success("站点已保存");
     await load();
   } catch (e) {
     if (e instanceof APIError && e.data && typeof e.data === "object" && "id" in e.data) {
@@ -207,27 +218,33 @@ function removeSite(s: Site) {
     "删除站点",
     `永久删除 ${s.primary_domain} 的本地站点配置${files}？${dnsHint}`,
     async () => {
-      await api("/sites/" + s.id, "DELETE");
+      await api("/sites/" + s.id + "?confirm_version=" + encodeURIComponent(s.updated_at), "DELETE");
       if (editing.value?.id === s.id) show.value = false;
       message.success("站点已删除");
       await load();
     },
   );
 }
-function removePath(s: Site, rule: RedirectRule) {
-  if (s.redirect_rules?.length === 1 && !s.redirect_url) {
+function removeRow(s: Site, rule: RedirectRule | null) {
+  if (!s.redirect_rules?.length) {
+    removeSite(s);
+    return;
+  }
+  if (rule && s.redirect_rules.length === 1 && !s.redirect_url) {
     confirmFinalRemoval(s, redirectRuleURL(s.id, rule.path), "DELETE");
     return;
   }
-  confirmDelete("删除路径", `删除 ${s.primary_domain}${rule.path} 的跳转规则？其他路径和 Cloudflare 解析会保留。`, async () => {
-    await api(redirectRuleURL(s.id, rule.path), "DELETE");
-    message.success("路径已删除");
+  const url = rule ? redirectRuleURL(s.id, rule.path) : "/sites/" + s.id + "/default-redirect";
+  const address = s.primary_domain + (rule?.path ?? "（默认跳转）");
+  confirmDelete("删除站点", `删除「${rule?.name || s.name}」的跳转 ${address}？同域名的其他跳转和 Cloudflare 解析会保留。`, async () => {
+    await api(url, "DELETE");
+    message.success("站点已删除");
     await load();
   });
 }
 function confirmFinalRemoval(s: Site, url: string, method: "DELETE" | "PUT", body?: SiteInput) {
   const deleteDNS = shallowRef(session.cloudflareEnabled);
-  confirmDelete("删除路径和本地站点", () => h("div", [
+  confirmDelete("删除站点", () => h("div", [
     h("p", `${s.primary_domain} 的路径将全部移除，且没有默认跳转。本地 Nginx 配置和站点记录将被删除。`),
     session.cloudflareEnabled && h(NCheckbox, {
       checked: deleteDNS.value,
@@ -262,9 +279,9 @@ async function retryDNS(id: string) {
     retryingDNS.value = "";
   }
 }
-function onPathSaved() {
-  editingPath.value = null;
-  message.success("路径已保存");
+function onRowSaved() {
+  editingRow.value = null;
+  message.success("站点已保存");
   void load();
 }
 function removeDNS(s: Site) {
@@ -386,7 +403,7 @@ onMounted(load);
           <tbody>
             <tr v-for="{ site: s, rule } in filtered" :key="s.id + ':' + (rule?.path ?? '')">
               <td>
-                <strong>{{ s.name }}</strong>
+                <strong>{{ rule?.name || s.name }}</strong>
                 <div class="domain">{{ s.primary_domain }}{{ rule?.path }}</div>
               </td>
               <td>
@@ -415,15 +432,8 @@ onMounted(load);
                 <small class="cell-note">{{ dateTime(s.updated_at) }}</small>
               </td>
               <td>
-                <div v-if="s.redirect_rules?.length && s.type === 'redirect'" class="row-actions">
-                  <template v-if="rule">
-                    <n-button size="small" quaternary @click="editingPath = { site: s, rule }">编辑路径</n-button>
-                    <n-button size="small" quaternary type="error" @click="removePath(s, rule)">删除路径</n-button>
-                  </template>
-                  <n-button size="small" quaternary @click="edit(s)">站点设置</n-button>
-                </div>
-                <div v-else class="row-actions">
-                  <n-button size="small" quaternary @click="edit(s)"
+                <div class="row-actions">
+                  <n-button size="small" quaternary @click="editRow(s, rule)"
                     ><template #icon><app-icon name="lucide:pencil" /></template>编辑</n-button
                   ><n-button
                     v-if="s.type === 'static'"
@@ -433,7 +443,7 @@ onMounted(load);
                     @click="choose(s)"
                     ><template #icon><app-icon name="lucide:upload" /></template>上传 ZIP</n-button
                   ><n-button
-                    v-if="session.cloudflareEnabled"
+                    v-if="session.cloudflareEnabled && !s.redirect_rules?.length"
                     size="small"
                     quaternary
                     type="error"
@@ -443,7 +453,7 @@ onMounted(load);
                     size="small"
                     quaternary
                     type="error"
-                    @click="removeSite(s)"
+                    @click="removeRow(s, rule)"
                     ><template #icon><app-icon name="lucide:trash-2" /></template>删除站点</n-button
                   >
                 </div>
@@ -463,12 +473,12 @@ onMounted(load);
       显示 {{ filtered.length }} 条记录
     </div>
   </section>
-  <RedirectPathEditor v-if="editingPath" :site="editingPath.site" :rule="editingPath.rule"
-    @close="editingPath = null" @saved="onPathSaved" />
+  <RedirectPathEditor v-if="editingRow" :site="editingRow.site" :rule="editingRow.rule"
+    @close="editingRow = null" @saved="onRowSaved" @settings="edit(editingRow.site)" />
   <n-modal
     v-model:show="show"
     preset="card"
-    :title="editing ? '编辑站点' : '创建站点'"
+    :title="editing?.redirect_rules?.length ? '域名设置' : editing ? '编辑站点' : '创建站点'"
     class="form-modal !mt-30"
     ><form @submit.prevent="confirmSave">
       <n-form-item label="站点类型"
@@ -482,8 +492,8 @@ onMounted(load);
         <n-input v-model:value="form.primary_domain" :disabled="!!editing"
           :placeholder="creatingRedirect ? 'example.com/10009' : 'example.com'" />
       </n-form-item>
-      <n-alert v-if="appendTo" type="info" class="mb">此路径将添加到已有站点「{{ appendTo.name }}」，共用该站点的域名解析。</n-alert>
-      <n-form-item v-else :label="creatingRedirect ? '站点名称（选填）' : '站点名称'">
+      <n-alert v-if="appendTo" type="info" class="mb">此站点共用 {{ appendTo.primary_domain }} 的 Nginx 配置和域名解析。</n-alert>
+      <n-form-item :label="creatingRedirect ? '站点名称（选填）' : '站点名称'">
         <n-input v-model:value="form.name" maxlength="120"
           :placeholder="creatingRedirect ? '默认使用域名' : '例如：产品官网'" />
       </n-form-item>
