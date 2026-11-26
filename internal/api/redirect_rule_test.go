@@ -209,4 +209,23 @@ func TestFinalPathDNSCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	countPending(0)
+	// 站点设置里清空路径也需要确认；旧页面不能顺带删掉后来添加的路径。
+	empty := newSite.Input()
+	empty.RedirectRules = []site.RedirectRule{}
+	settings := "/api/sites/" + newSite.ID
+	expect(t, request(t, r, "PUT", settings, empty, cookie), 409)
+	modified := newSite.Input()
+	modified.RedirectRules = append(modified.RedirectRules, site.RedirectRule{Path: "/new", Target: "https://target.example/new"})
+	modifiedSite, err := a.Nginx.Save(context.Background(), newSite.ID, modified)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirm := func(s site.Site) string {
+		return settings + "?delete_dns=false&confirm_version=" + url.QueryEscape(s.UpdatedAt.Format(time.RFC3339Nano))
+	}
+	expect(t, request(t, r, "PUT", confirm(newSite), empty, cookie), 409)
+	expect(t, request(t, r, "PUT", confirm(modifiedSite), empty, cookie), 200)
+	if _, err := a.Sites.Get(newSite.ID); !errors.Is(err, site.ErrNotFound) || requests != before {
+		t.Fatal("清空路径并保留 DNS 的结果错误", err, requests)
+	}
 }
