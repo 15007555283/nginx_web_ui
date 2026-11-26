@@ -3,6 +3,7 @@ package cloudflare
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,24 @@ func New(c config.Cloudflare, publicIP string) *Client {
 		c.OriginIP = publicIP
 	}
 	return &Client{config: c, baseURL: "https://api.cloudflare.com/client/v4", http: &http.Client{Timeout: 20 * time.Second}}
+}
+
+// 同步标记仅取决于域名级配置，不包含 Token 或站点路径。
+func (c *Client) SyncKey(ssl bool) string {
+	if !c.config.Active() {
+		return "disabled"
+	}
+	proxied, ttl := c.dnsSettings(ssl)
+	settings := fmt.Sprintf("%q|%q|%t|%d|%t", c.config.AccountID, c.config.OriginIP, proxied, ttl, ssl)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(settings)))
+}
+
+func (c *Client) dnsSettings(ssl bool) (bool, int) {
+	proxied, ttl := c.config.Proxied || ssl, c.config.TTL
+	if proxied || ttl == 0 {
+		ttl = 1
+	}
+	return proxied, ttl
 }
 
 func (c *Client) request(ctx context.Context, method, path string, body, out any) error {
@@ -152,11 +171,7 @@ func (c *Client) Sync(ctx context.Context, domain string, ssl bool) error {
 	if recordID != "" {
 		method, path = "PATCH", path+"/"+url.PathEscape(recordID)
 	}
-	proxied := c.config.Proxied || ssl
-	ttl := c.config.TTL
-	if proxied || ttl == 0 {
-		ttl = 1
-	}
+	proxied, ttl := c.dnsSettings(ssl)
 	if err := c.request(ctx, method, path, map[string]any{"type": kind, "name": domain, "content": ip.String(), "ttl": ttl, "proxied": proxied}, nil); err != nil {
 		return err
 	}

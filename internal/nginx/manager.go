@@ -257,7 +257,7 @@ func (m *Manager) Save(ctx context.Context, id string, in site.Input) (site.Site
 		} else {
 			rows[index] = next
 		}
-		return m.Sites.Rows.Save(rows)
+		return m.Sites.Rows.Save(site.CancelDNSCleanups(rows, next.Domains))
 	})
 	if cleanupErr := finish(e == nil); cleanupErr != nil {
 		e = errors.Join(e, fmt.Errorf("静态目录恢复或清理失败: %w", cleanupErr))
@@ -274,7 +274,7 @@ func (m *Manager) Enable(ctx context.Context, id string, enabled bool) (site.Sit
 		return site.Site{}, e
 	}
 	for i, old := range rows {
-		if old.ID == id {
+		if old.ID == id && old.PendingDNS == nil {
 			next := old
 			next.Enabled = enabled
 			next.UpdatedAt = time.Now()
@@ -285,6 +285,11 @@ func (m *Manager) Enable(ctx context.Context, id string, enabled bool) (site.Sit
 	return site.Site{}, site.ErrNotFound
 }
 func (m *Manager) Delete(ctx context.Context, id string) error {
+	return m.DeleteLocal(ctx, id, nil)
+}
+
+// 清理意图与站点移除原子落盘，远端请求在本地事务成功后单独执行。
+func (m *Manager) DeleteLocal(ctx context.Context, id string, pending *site.DNSCleanup) error {
 	m.Sites.Mu.Lock()
 	defer m.Sites.Mu.Unlock()
 	m.mu.Lock()
@@ -294,7 +299,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 		return e
 	}
 	for i, old := range rows {
-		if old.ID == id {
+		if old.ID == id && old.PendingDNS == nil {
 			finish := func(bool) error { return nil }
 			if old.Type == "static" {
 				finish, e = deploy.StageDelete(m.Config.Storage.WWWRoot, old.PrimaryDomain)
@@ -302,7 +307,14 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 					return e
 				}
 			}
-			e = m.apply(ctx, &old, nil, func() error { return m.Sites.Rows.Save(append(rows[:i], rows[i+1:]...)) })
+			e = m.apply(ctx, &old, nil, func() error {
+				if pending != nil {
+					rows[i] = site.Site{ID: old.ID, PrimaryDomain: old.PrimaryDomain, PendingDNS: pending}
+				} else {
+					rows = append(rows[:i], rows[i+1:]...)
+				}
+				return m.Sites.Rows.Save(rows)
+			})
 			if cleanupErr := finish(e == nil); cleanupErr != nil {
 				return errors.Join(e, cleanupErr)
 			}

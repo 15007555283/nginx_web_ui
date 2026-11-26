@@ -2,39 +2,66 @@ package site
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"nginx_web_ui/internal/auth"
 	"nginx_web_ui/internal/store"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
+type RedirectRule struct {
+	Path   string `json:"path"`
+	Target string `json:"target"`
+}
+
+// 本地配置删除后，仅保留重试 DNS 所需的原账户和源站范围。
+type DNSCleanup struct {
+	AccountID string `json:"account_id"`
+	OriginIP  string `json:"origin_ip"`
+}
+
 type Site struct {
-	SSL           bool      `json:"ssl"`
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	PrimaryDomain string    `json:"primary_domain"`
-	Domains       []string  `json:"domains"`
-	Type          string    `json:"type"`
-	RedirectURL   string    `json:"redirect_url"`
-	Enabled       bool      `json:"enabled"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	SSL               bool           `json:"ssl"`
+	ID                string         `json:"id"`
+	Name              string         `json:"name"`
+	PrimaryDomain     string         `json:"primary_domain"`
+	Domains           []string       `json:"domains"`
+	Type              string         `json:"type"`
+	RedirectURL       string         `json:"redirect_url"`
+	RedirectRules     []RedirectRule `json:"redirect_rules,omitempty"`
+	CloudflareSyncKey string         `json:"cloudflare_sync_key,omitempty"`
+	PendingDNS        *DNSCleanup    `json:"pending_dns,omitempty"`
+	Enabled           bool           `json:"enabled"`
+	CreatedAt         time.Time      `json:"created_at"`
+	UpdatedAt         time.Time      `json:"updated_at"`
 }
 type Input struct {
-	SSL           bool     `json:"ssl"`
-	Name          string   `json:"name"`
-	PrimaryDomain string   `json:"primary_domain"`
-	Domains       []string `json:"domains"`
-	Type          string   `json:"type"`
-	RedirectURL   string   `json:"redirect_url"`
-	Enabled       bool     `json:"enabled"`
+	SSL               bool           `json:"ssl"`
+	Name              string         `json:"name"`
+	PrimaryDomain     string         `json:"primary_domain"`
+	Domains           []string       `json:"domains"`
+	Type              string         `json:"type"`
+	RedirectURL       string         `json:"redirect_url"`
+	RedirectRules     []RedirectRule `json:"redirect_rules"`
+	CloudflareSyncKey string         `json:"-"`
+	Enabled           bool           `json:"enabled"`
+}
+
+func (s Site) Input() Input {
+	return Input{
+		Name: s.Name, PrimaryDomain: s.PrimaryDomain, Domains: s.Domains,
+		Type: s.Type, RedirectURL: s.RedirectURL, RedirectRules: s.RedirectRules,
+		Enabled: s.Enabled, SSL: s.SSL, CloudflareSyncKey: s.CloudflareSyncKey,
+	}
 }
 
 var ErrNotFound = errors.New("站点不存在")
 var domainPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+var pathPattern = regexp.MustCompile(`^/[\pL\pN._~/-]*$`)
 
 func ValidDomain(domain string) bool {
 	if len(domain) > 253 || strings.Contains(domain, "..") || !strings.Contains(domain, ".") {
@@ -77,24 +104,47 @@ func Validate(in Input) (Input, error) {
 	in.Domains = domains
 	switch in.Type {
 	case "redirect":
-		u, e := url.Parse(in.RedirectURL)
-		if e != nil || u == nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || len(in.RedirectURL) > 4096 {
-			return in, errors.New("跳转地址必须是完整的 HTTP/HTTPS URL")
+		if in.RedirectURL != "" {
+			if err := validateRedirectURL(in.RedirectURL); err != nil {
+				return in, err
+			}
 		}
-		if strings.ContainsAny(in.RedirectURL, "\r\n\t ;{}$\\\"'`") {
-			return in, errors.New("跳转地址包含不安全字符，请使用 URL 编码")
-		}
-		for _, r := range in.RedirectURL {
-			if r < 32 || r == 127 {
-				return in, errors.New("跳转地址包含控制字符")
+		paths := make(map[string]bool, len(in.RedirectRules))
+		for i, rule := range in.RedirectRules {
+			if !pathPattern.MatchString(rule.Path) || len(rule.Path) > 4096 || strings.Contains(rule.Path, "//") || strings.Contains(rule.Path+"/", "/./") || strings.Contains(rule.Path+"/", "/../") {
+				return in, fmt.Errorf("第 %d 条来源路径无效，请填写以 / 开头的路径，例如 /10009", i+1)
+			}
+			if paths[rule.Path] {
+				return in, fmt.Errorf("来源路径重复：%s", rule.Path)
+			}
+			paths[rule.Path] = true
+			if err := validateRedirectURL(rule.Target); err != nil {
+				return in, fmt.Errorf("路径 %s：%w", rule.Path, err)
 			}
 		}
 	case "static":
 		in.RedirectURL = ""
+		in.RedirectRules = nil
 	default:
 		return in, errors.New("站点类型仅支持 redirect/static")
 	}
 	return in, nil
+}
+
+func validateRedirectURL(target string) error {
+	u, err := url.Parse(target)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || len(target) > 4096 {
+		return errors.New("跳转地址必须是完整的 HTTP/HTTPS URL")
+	}
+	if strings.ContainsAny(target, " ;{}$\\\"'`") {
+		return errors.New("跳转地址包含不安全字符，请使用 URL 编码")
+	}
+	for _, r := range target {
+		if r < 32 || r == 127 {
+			return errors.New("跳转地址包含控制字符")
+		}
+	}
+	return nil
 }
 
 type Service struct {
@@ -102,8 +152,31 @@ type Service struct {
 	Rows *store.Store[Site]
 }
 
-func New(s *store.Store[Site]) *Service  { return &Service{Rows: s} }
-func (s *Service) List() ([]Site, error) { s.Mu.Lock(); defer s.Mu.Unlock(); return s.Rows.Load() }
+func New(s *store.Store[Site]) *Service { return &Service{Rows: s} }
+func (s *Service) List() ([]Site, error) {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	rows, err := s.Rows.Load()
+	return slices.DeleteFunc(rows, func(v Site) bool { return v.PendingDNS != nil }), err
+}
+func (s *Service) DNSCleanups() ([]Site, error) {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	rows, err := s.Rows.Load()
+	return slices.DeleteFunc(rows, func(v Site) bool { return v.PendingDNS == nil }), err
+}
+func (s *Service) FinishDNSCleanup(id string) error {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	return s.Rows.Delete(func(v Site) bool { return v.ID == id && v.PendingDNS != nil })
+}
+
+// 域名被重新接管时，与新站点在同一次 JSON 提交中撤销旧清理任务。
+func CancelDNSCleanups(rows []Site, domains []string) []Site {
+	return slices.DeleteFunc(rows, func(v Site) bool {
+		return v.PendingDNS != nil && slices.Contains(domains, v.PrimaryDomain)
+	})
+}
 func (s *Service) Get(id string) (Site, error) {
 	rows, e := s.List()
 	if e != nil {
@@ -116,6 +189,19 @@ func (s *Service) Get(id string) (Site, error) {
 	}
 	return Site{}, ErrNotFound
 }
+func (s *Service) SetCloudflareSyncKey(id, key string) error {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	return s.Rows.Update(func(rows []Site) ([]Site, error) {
+		for i := range rows {
+			if rows[i].ID == id {
+				rows[i].CloudflareSyncKey = key
+				return rows, nil
+			}
+		}
+		return nil, ErrNotFound
+	})
+}
 func Prepare(rows []Site, id string, in Input) (Site, error) {
 	in, e := Validate(in)
 	if e != nil {
@@ -123,8 +209,13 @@ func Prepare(rows []Site, id string, in Input) (Site, error) {
 	}
 	now := time.Now()
 	out := Site{SSL: in.SSL, ID: id, Name: in.Name, PrimaryDomain: in.PrimaryDomain, Domains: in.Domains, Type: in.Type, RedirectURL: in.RedirectURL, Enabled: in.Enabled, CreatedAt: now, UpdatedAt: now}
+	out.RedirectRules = in.RedirectRules
+	out.CloudflareSyncKey = in.CloudflareSyncKey
 	found := id == ""
 	for _, v := range rows {
+		if v.PendingDNS != nil {
+			continue
+		}
 		if v.ID == id {
 			found = true
 			out.CreatedAt = v.CreatedAt

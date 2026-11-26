@@ -11,6 +11,7 @@ import (
 	"nginx_web_ui/internal/nginx"
 	"nginx_web_ui/internal/site"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -18,6 +19,44 @@ type mockRunner struct{}
 
 func (mockRunner) Run(_ context.Context, c string) nginx.Result {
 	return nginx.Result{Command: c, ExitCode: 0}
+}
+
+func TestConcurrentPathAddsPreserveSiteSettings(t *testing.T) {
+	a, r := testApp(t)
+	credentials := map[string]string{"username": "admin", "password": "password123"}
+	expect(t, request(t, r, "POST", "/api/auth/init", credentials, nil), 200)
+	login := request(t, r, "POST", "/api/auth/login", credentials, nil)
+	cookie := login.Result().Cookies()[0]
+	original, err := a.Nginx.Save(context.Background(), "", site.Input{
+		Name: "已有跳转站点", PrimaryDomain: "example.com", Domains: []string{"www.example.com"},
+		Type: "redirect", RedirectURL: "https://default.example/", CloudflareSyncKey: "removed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for _, path := range []string{"/10009", "/10010"} {
+		go func() {
+			input := site.Input{PrimaryDomain: original.PrimaryDomain, Type: "redirect",
+				RedirectRules: []site.RedirectRule{{Path: path, Target: "https://target.example" + path}}}
+			results <- request(t, r, "POST", "/api/sites", input, cookie)
+		}()
+	}
+	for range 2 {
+		expect(t, <-results, 200)
+	}
+	saved, err := a.Sites.Get(original.ID)
+	if err != nil || saved.Enabled || saved.Name != original.Name || saved.RedirectURL != original.RedirectURL ||
+		!slices.Equal(saved.Domains, original.Domains) || saved.CloudflareSyncKey != "removed" {
+		t.Fatal("追加路径覆盖了域名级配置", saved, err)
+	}
+	if len(saved.RedirectRules) != 2 || saved.RedirectRules[0].Path == saved.RedirectRules[1].Path {
+		t.Fatal("并发添加丢失了路径", saved.RedirectRules)
+	}
+	addPath := site.Input{PrimaryDomain: "static.example.com", Type: "redirect",
+		RedirectRules: []site.RedirectRule{{Path: "/10009", Target: "https://target.example/"}}}
+	expect(t, request(t, r, "POST", "/api/sites", site.Input{Name: "静态站点", PrimaryDomain: addPath.PrimaryDomain, Type: "static"}, cookie), 200)
+	expect(t, request(t, r, "POST", "/api/sites", addPath, cookie), 409)
 }
 func testApp(t *testing.T) (*App, *gin.Engine) {
 	t.Helper()

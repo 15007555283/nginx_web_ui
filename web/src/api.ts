@@ -1,3 +1,7 @@
+export function redirectRuleURL(siteId: string, path: string) {
+  return "/sites/" + encodeURIComponent(siteId) + "/redirect-rule?path=" + encodeURIComponent(path);
+}
+
 export class APIError extends Error {
   constructor(
     message: string,

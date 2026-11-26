@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -46,16 +47,24 @@ func parseSite(data []byte, filename, wwwroot string) (site.Input, error) {
 	directives := map[string][]string{}
 	for len(tokens) > 0 {
 		key := tokens[0]
+		if len(tokens) >= 3 && key == "location" && tokens[1] == "=" {
+			if len(tokens) < 9 || !slices.Equal(tokens[3:6], []string{"{", "return", "302"}) || tokens[7] != ";" || tokens[8] != "}" {
+				return in, errors.New("精确路径仅支持单条 302 跳转")
+			}
+			in.RedirectRules = append(in.RedirectRules, site.RedirectRule{Path: tokens[2], Target: tokens[6]})
+			tokens = tokens[9:]
+			continue
+		}
 		if _, exists := directives[key]; exists {
 			return in, errors.New("不支持重复指令: " + key)
 		}
 		if key == "location" {
-			expected := []string{"location", "/", "{", "try_files", "$uri", "$uri/", "=404", ";", "}"}
-			if len(tokens) < len(expected) || strings.Join(tokens[:len(expected)], "\x00") != strings.Join(expected, "\x00") {
+			end := slices.Index(tokens, "}")
+			if end < 3 || tokens[1] != "/" || tokens[2] != "{" {
 				return in, errors.New("不支持此 location 规则")
 			}
-			directives[key] = []string{}
-			tokens = tokens[len(expected):]
+			directives[key] = tokens[3:end]
+			tokens = tokens[end+1:]
 			continue
 		}
 		switch key {
@@ -91,16 +100,32 @@ func parseSite(data []byte, filename, wwwroot string) (site.Input, error) {
 	if filename != in.PrimaryDomain+".conf" && filename != in.PrimaryDomain+".conf.disabled" {
 		return in, errors.New("文件名须为主域名.conf 或主域名.conf.disabled")
 	}
-	if ret, ok := directives["return"]; ok {
-		if len(directives) != 3 || len(ret) != 2 || ret[0] != "302" {
-			return in, errors.New("仅支持纯 302 跳转配置")
+	location := directives["location"]
+	if len(in.RedirectRules) > 0 {
+		if len(directives) != 3 || location == nil {
+			return in, errors.New("路径跳转配置须包含默认 location /")
 		}
-		in.Type, in.RedirectURL = "redirect", ret[1]
+		in.Type = "redirect"
+		if len(location) == 4 && location[0] == "return" && location[1] == "302" && location[2] != "" && location[3] == ";" {
+			in.RedirectURL = location[2]
+		} else if !slices.Equal(location, []string{"return", "404", ";"}) {
+			return in, errors.New("默认路径仅支持 302 跳转或返回 404")
+		}
+	} else if ret, ok := directives["return"]; ok {
+		if len(directives) != 3 {
+			return in, errors.New("跳转站点含有额外指令")
+		}
+		in.Type = "redirect"
+		if len(ret) == 2 && ret[0] == "302" && ret[1] != "" {
+			in.RedirectURL = ret[1]
+		} else if !slices.Equal(ret, []string{"404"}) {
+			return in, errors.New("仅支持 302 跳转或返回 404")
+		}
 	} else {
 		if len(directives) != 5 || len(directives["root"]) != 1 || directives["root"][0] != filepath.Join(wwwroot, in.PrimaryDomain) || strings.Join(directives["index"], " ") != "index.html" {
 			return in, errors.New("静态配置须使用站点根目录、index.html 和标准 try_files 规则")
 		}
-		if _, ok := directives["location"]; !ok {
+		if !slices.Equal(location, []string{"try_files", "$uri", "$uri/", "=404", ";"}) {
 			return in, errors.New("缺少标准 location 规则")
 		}
 		in.Type = "static"
@@ -138,7 +163,7 @@ func (m *Manager) Sync() (SyncResult, error) {
 				return errors.New("启用与禁用配置同时存在")
 			}
 			for _, row := range rows {
-				if base == row.PrimaryDomain+".conf" {
+				if row.PendingDNS == nil && base == row.PrimaryDomain+".conf" {
 					return errors.New("已在站点列表中，保留现有记录")
 				}
 			}
@@ -170,7 +195,7 @@ func (m *Manager) Sync() (SyncResult, error) {
 			if e != nil {
 				return e
 			}
-			rows = append(rows, next)
+			rows = append(site.CancelDNSCleanups(rows, next.Domains), next)
 			result.Imported++
 			return nil
 		}()

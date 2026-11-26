@@ -5,6 +5,10 @@ export interface User {
   username: string;
   created_at: string;
 }
+export interface RedirectRule {
+  path: string;
+  target: string;
+}
 export interface Site {
   id: string;
   name: string;
@@ -12,6 +16,7 @@ export interface Site {
   domains: string[];
   type: "redirect" | "static";
   redirect_url: string;
+  redirect_rules?: RedirectRule[];
   enabled: boolean;
   ssl: boolean;
   created_at: string;
@@ -20,7 +25,7 @@ export interface Site {
 export type SiteInput = Pick<
   Site,
   "name" | "primary_domain" | "type" | "redirect_url" | "ssl"
->;
+> & { redirect_rules: RedirectRule[] };
 export interface Command {
   skipped: boolean;
   command: string;
@@ -61,6 +66,9 @@ export const actionLabels: Record<string, string> = {
   DELETE_USER: "删除用户",
   CHANGE_PASSWORD: "修改密码",
   CREATE_SITE: "创建站点",
+  ADD_SITE_PATH: "添加站点路径",
+  UPDATE_SITE_PATH: "编辑站点路径",
+  DELETE_SITE_PATH: "删除站点路径",
   SYNC_SITES: "同步站点",
   UPDATE_SITE: "修改站点",
   DELETE_SITE: "删除站点",

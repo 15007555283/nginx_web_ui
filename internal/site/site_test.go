@@ -34,3 +34,22 @@ func TestSites(t *testing.T) {
 		}
 	}
 }
+
+func TestPathRedirectValidation(t *testing.T) {
+	in := Input{Name: "示例", PrimaryDomain: "example.com", Type: "redirect"}
+	for _, path := range []string{"", "10009", "/a?x=1", "/a#hash", "/../a", "/a/.", "//a", "/a%2fb", "/a\nb", "/$uri", "/a;"} {
+		in.RedirectRules = []RedirectRule{{Path: path, Target: "https://target.example/"}}
+		if _, err := Validate(in); err == nil {
+			t.Fatalf("错误接受来源路径 %q", path)
+		}
+	}
+	in.RedirectRules = []RedirectRule{{Path: "/10009", Target: "https://target.example/"}}
+	in.RedirectRules = append(in.RedirectRules, in.RedirectRules[0])
+	if _, err := Validate(in); err == nil {
+		t.Fatal("同一站点接受了重复路径")
+	}
+	in.RedirectRules[1] = RedirectRule{Path: "/10010", Target: "relative"}
+	if _, err := Validate(in); err == nil {
+		t.Fatal("接受了无效的路径跳转目标")
+	}
+}

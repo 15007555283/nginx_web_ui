@@ -4,9 +4,56 @@ import (
 	"nginx_web_ui/internal/site"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestPathRedirectConfigRoundTrip(t *testing.T) {
+	in := input()
+	in.RedirectRules = []site.RedirectRule{
+		{Path: "/10009", Target: "https://one.example/page?x=1&y=2"},
+		{Path: "/10010", Target: "https://two.example/"},
+	}
+	for _, fallback := range []string{"", "https://fallback.example/"} {
+		in.RedirectURL = fallback
+		s, err := site.Prepare(nil, "", in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := Generate(s, "/www")
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := string(data)
+		for _, rule := range in.RedirectRules {
+			want := "location = " + quote(rule.Path) + " {\n        return 302 " + quote(rule.Target) + ";"
+			if !strings.Contains(config, want) {
+				t.Fatal(config)
+			}
+		}
+		parsed, err := parseSite(data, "example.com.conf", "/www")
+		if err != nil || parsed.RedirectURL != fallback || !slices.Equal(parsed.RedirectRules, in.RedirectRules) {
+			t.Fatalf("路径配置导入不一致：%+v %v", parsed, err)
+		}
+		unsupported := strings.Replace(config, "location =", "location ^~", 1)
+		if _, err := parseSite([]byte(unsupported), "example.com.conf", "/www"); err == nil {
+			t.Fatal("导入时忽略了不支持的匹配方式")
+		}
+	}
+}
+
+func TestEmptyRedirectConfigRoundTrip(t *testing.T) {
+	s := site.Site{Name: "保留的站点", Type: "redirect", PrimaryDomain: "example.com"}
+	data, err := Generate(s, "/www")
+	if err != nil || !strings.Contains(string(data), "return 404;") {
+		t.Fatalf("空站点配置错误：%s %v", data, err)
+	}
+	in, err := parseSite(data, "example.com.conf", "/www")
+	if err != nil || in.Type != "redirect" || in.PrimaryDomain != s.PrimaryDomain || in.RedirectURL != "" || len(in.RedirectRules) > 0 {
+		t.Fatalf("导入空站点配置失败：%+v %v", in, err)
+	}
+}
 
 func TestSync(t *testing.T) {
 	m, runner := manager(t)

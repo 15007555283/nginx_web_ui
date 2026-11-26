@@ -8,6 +8,9 @@ import (
 )
 
 var auditActions = map[string]string{
+	"DELETE /api/sites/dns-cleanups/:id":   "DELETE_CLOUDFLARE_DNS",
+	"PUT /api/sites/:id/redirect-rule":     "UPDATE_SITE_PATH",
+	"DELETE /api/sites/:id/redirect-rule":  "DELETE_SITE_PATH",
 	"DELETE /api/sites/:id/cloudflare-dns": "DELETE_CLOUDFLARE_DNS",
 	"POST /api/sites/sync":                 "SYNC_SITES",
 	"POST /api/auth/init":                  "CREATE_USER", "POST /api/auth/login": "LOGIN", "POST /api/auth/logout": "LOGOUT", "POST /api/users": "CREATE_USER", "DELETE /api/users/:id": "DELETE_USER", "PUT /api/users/:id/password": "CHANGE_PASSWORD", "PUT /api/account/password": "CHANGE_PASSWORD", "POST /api/sites": "CREATE_SITE", "PUT /api/sites/:id": "UPDATE_SITE", "DELETE /api/sites/:id": "DELETE_SITE", "POST /api/sites/:id/enable": "ENABLE_SITE", "POST /api/sites/:id/disable": "DISABLE_SITE", "POST /api/sites/:id/upload": "UPLOAD_SITE_ZIP", "POST /api/nginx/test": "NGINX_TEST", "POST /api/nginx/reload": "NGINX_RELOAD", "POST /api/nginx/restart": "NGINX_RESTART",
@@ -18,6 +21,9 @@ func (a *App) auditMiddleware(c *gin.Context) {
 	action := auditActions[c.Request.Method+" "+c.FullPath()]
 	if action == "" {
 		return
+	}
+	if actual := c.GetString("audit_action"); actual != "" {
+		action = actual
 	}
 	username := "anonymous"
 	if v, ok := c.Get("user"); ok {
