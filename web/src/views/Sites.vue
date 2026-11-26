@@ -45,17 +45,18 @@ const pendingDNS = ref<{ id: string; domain: string }[]>([]);
 const retryingDNS = ref("");
 const editingRow = shallowRef<{ site: Site; rule: RedirectRule | null } | null>(null);
 const filtered = computed(() => {
-  const entries: { site: Site; rule: RedirectRule | null }[] = [];
+  const entries: { site: Site; rule: RedirectRule | null; order: number }[] = [];
   const query = search.value.trim().toLowerCase();
   for (const site of rows.value) {
     if (filter.value !== "all" && site.type !== filter.value) continue;
     const rules = site.type === "redirect" ? site.redirect_rules ?? [] : [];
-    if (!rules.length || site.redirect_url) entries.push({ site, rule: null });
-    for (const rule of rules) entries.push({ site, rule });
+    const created = Date.parse(site.created_at) * 1000;
+    if (!rules.length || site.redirect_url) entries.push({ site, rule: null, order: site.sort_order || created });
+    rules.forEach((rule, i) => entries.push({ site, rule, order: rule.sort_order || created + i + 1 }));
   }
   return entries.filter(({ site, rule }) =>
     ((rule?.name || site.name) + " " + site.primary_domain + (rule?.path ?? "")).toLowerCase().includes(query),
-  );
+  ).sort((a, b) => b.order - a.order);
 });
 const uploadSite = ref<Site | null>(null),
   file = ref<File | null>(null),
@@ -80,9 +81,7 @@ async function load() {
       api<Site[]>("/sites"), api<{ id: string; domain: string }[]>("/sites/dns-cleanups"),
     ]);
     pendingDNS.value = cleanups;
-    rows.value = sites.sort(
-      (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
-    );
+    rows.value = sites;
   } catch (e) {
     error.value = (e as Error).message;
   } finally {

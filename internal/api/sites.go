@@ -117,7 +117,9 @@ func (a *App) siteRoutes(r *gin.Engine) {
 		key := client.SyncKey(in.SSL)
 		in.CloudflareSyncKey = key
 		needSync := a.Config.Cloudflare.Active() && previous.CloudflareSyncKey != key
-		routingChanged := previous.RedirectURL != in.RedirectURL || !slices.Equal(previous.RedirectRules, in.RedirectRules)
+		routingChanged := previous.RedirectURL != in.RedirectURL || !slices.EqualFunc(previous.RedirectRules, in.RedirectRules, func(a, b site.RedirectRule) bool {
+			return a.Name == b.Name && a.Path == b.Path && a.Target == b.Target
+		})
 		if needSync && id != "" && previous.SSL == in.SSL && routingChanged {
 			switch previous.CloudflareSyncKey {
 			case "":
@@ -239,6 +241,7 @@ func (a *App) changeRedirectRule(c *gin.Context) {
 		if !Decode(c, &rule) {
 			return
 		}
+		rule.SortOrder = s.RedirectRules[i].SortOrder
 		in.RedirectRules[i] = rule
 	}
 	if _, err := a.Nginx.Save(c.Request.Context(), s.ID, in); err != nil {

@@ -108,6 +108,13 @@ func TestPathRulesReuseCloudflareSync(t *testing.T) {
 	}
 	namedRules := slices.Clone(in.RedirectRules)
 	namedRules[0].Name, namedRules[1].Name = in.Name, second.Name
+	slices.Reverse(namedRules)
+	for i := range namedRules {
+		namedRules[i].SortOrder = rows[0].RedirectRules[i].SortOrder
+	}
+	if namedRules[0].SortOrder <= namedRules[1].SortOrder || namedRules[1].SortOrder == 0 {
+		t.Fatal("先后提交的路径应按创建顺序倒序保存", rows[0].RedirectRules)
+	}
 	if rows[0].Name != in.Name || rows[0].SSL || rows[0].RedirectURL != "" || !slices.Equal(rows[0].RedirectRules, namedRules) || requests != before {
 		t.Fatal("追加或重复添加路径修改了原配置或调用了 Cloudflare", rows[0], requests)
 	}

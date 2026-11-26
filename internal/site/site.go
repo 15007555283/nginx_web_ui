@@ -14,9 +14,10 @@ import (
 )
 
 type RedirectRule struct {
-	Name   string `json:"name,omitempty"`
-	Path   string `json:"path"`
-	Target string `json:"target"`
+	Name      string `json:"name,omitempty"`
+	Path      string `json:"path"`
+	Target    string `json:"target"`
+	SortOrder int64  `json:"sort_order,omitempty"`
 }
 
 // 本地配置删除后，仅保留重试 DNS 所需的原账户和源站范围。
@@ -34,6 +35,7 @@ type Site struct {
 	Type              string         `json:"type"`
 	RedirectURL       string         `json:"redirect_url"`
 	RedirectRules     []RedirectRule `json:"redirect_rules,omitempty"`
+	SortOrder         int64          `json:"sort_order,omitempty"`
 	CloudflareSyncKey string         `json:"cloudflare_sync_key,omitempty"`
 	PendingDNS        *DNSCleanup    `json:"pending_dns,omitempty"`
 	Enabled           bool           `json:"enabled"`
@@ -214,15 +216,17 @@ func Prepare(rows []Site, id string, in Input) (Site, error) {
 	}
 	now := time.Now()
 	out := Site{SSL: in.SSL, ID: id, Name: in.Name, PrimaryDomain: in.PrimaryDomain, Domains: in.Domains, Type: in.Type, RedirectURL: in.RedirectURL, Enabled: in.Enabled, CreatedAt: now, UpdatedAt: now}
-	out.RedirectRules = in.RedirectRules
+	out.RedirectRules = slices.Clone(in.RedirectRules)
 	out.CloudflareSyncKey = in.CloudflareSyncKey
 	found := id == ""
+	var previous Site
 	for _, v := range rows {
 		if v.PendingDNS != nil {
 			continue
 		}
 		if v.ID == id {
 			found = true
+			previous = v
 			out.CreatedAt = v.CreatedAt
 			if v.PrimaryDomain != in.PrimaryDomain {
 				return out, errors.New("主域名不可修改，请删除后重建")
@@ -254,6 +258,7 @@ func Prepare(rows []Site, id string, in Input) (Site, error) {
 	if !found {
 		return out, ErrNotFound
 	}
+	out.assignRowOrder(previous, now.UnixMicro())
 	if id == "" {
 		out.ID, e = auth.ID("site_")
 	}

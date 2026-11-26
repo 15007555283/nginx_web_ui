@@ -33,7 +33,9 @@ func TestPathRedirectConfigRoundTrip(t *testing.T) {
 			}
 		}
 		parsed, err := parseSite(data, "example.com.conf", "/www")
-		if err != nil || parsed.RedirectURL != fallback || !slices.Equal(parsed.RedirectRules, in.RedirectRules) {
+		if err != nil || parsed.RedirectURL != fallback || !slices.EqualFunc(parsed.RedirectRules, s.RedirectRules, func(a, b site.RedirectRule) bool {
+			return a.Path == b.Path && a.Target == b.Target
+		}) {
 			t.Fatalf("路径配置导入不一致：%+v %v", parsed, err)
 		}
 		unsupported := strings.Replace(config, "location =", "location ^~", 1)

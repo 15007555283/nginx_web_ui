@@ -6,11 +6,13 @@ export interface User {
   created_at: string;
 }
 export interface RedirectRule {
+  sort_order?: number;
   name?: string;
   path: string;
   target: string;
 }
 export interface Site {
+  sort_order?: number;
   id: string;
   name: string;
   primary_domain: string;
