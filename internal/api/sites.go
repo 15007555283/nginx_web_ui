@@ -94,15 +94,27 @@ func (a *App) siteRoutes(r *gin.Engine) {
 			return
 		}
 		c.Set("audit_target", v.PrimaryDomain)
-		if e := cloudflare.New(a.Config.Cloudflare, a.Config.PublicIP).Delete(c.Request.Context(), v.PrimaryDomain); e != nil {
-			Fail(c, 502, "CLOUDFLARE_DELETE_FAILED", fmt.Errorf("Cloudflare 删除失败，站点已保留，可重试：%w", e))
+		if e := a.Nginx.Delete(c.Request.Context(), v.ID); e != nil {
+			siteError(c, e)
 			return
 		}
-		if e := a.Nginx.Delete(c.Request.Context(), c.Param("id")); e != nil {
-			if a.Config.Cloudflare.Active() {
-				e = fmt.Errorf("Cloudflare 解析删除已完成，但本地删除失败，请刷新后重试：%w", e)
-			}
+		OK(c, nil)
+	})
+	g.DELETE("/:id/cloudflare-dns", func(c *gin.Context) {
+		a.siteSaveMu.Lock()
+		defer a.siteSaveMu.Unlock()
+		v, e := a.Sites.Get(c.Param("id"))
+		if e != nil {
 			siteError(c, e)
+			return
+		}
+		c.Set("audit_target", v.PrimaryDomain)
+		if !a.Config.Cloudflare.Active() {
+			Fail(c, 400, "CLOUDFLARE_DISABLED", errors.New("Cloudflare 未启用"))
+			return
+		}
+		if e := cloudflare.New(a.Config.Cloudflare, a.Config.PublicIP).Delete(c.Request.Context(), v.PrimaryDomain); e != nil {
+			Fail(c, 502, "CLOUDFLARE_DELETE_FAILED", e)
 			return
 		}
 		OK(c, nil)

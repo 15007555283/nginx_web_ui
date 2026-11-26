@@ -108,7 +108,7 @@ func (a *App) Routes(r *gin.Engine) {
 			Fail(c, 500, "STORAGE_ERROR", e)
 			return
 		}
-		OK(c, gin.H{"initialized": len(users) > 0})
+		OK(c, gin.H{"initialized": len(users) > 0, "cloudflare_enabled": a.Config.Cloudflare.Active()})
 	})
 	r.POST("/api/auth/init", func(c *gin.Context) {
 		var in struct {

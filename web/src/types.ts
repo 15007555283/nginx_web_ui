@@ -64,6 +64,7 @@ export const actionLabels: Record<string, string> = {
   SYNC_SITES: "同步站点",
   UPDATE_SITE: "修改站点",
   DELETE_SITE: "删除站点",
+  DELETE_CLOUDFLARE_DNS: "删除 Cloudflare 解析",
   ENABLE_SITE: "启用站点",
   DISABLE_SITE: "禁用站点",
   UPLOAD_SITE_ZIP: "部署 ZIP",

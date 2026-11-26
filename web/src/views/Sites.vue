@@ -15,8 +15,10 @@ import {
   useMessage,
 } from "naive-ui";
 import { api, APIError } from "../api";
+import { useSession } from "../session";
 import type { Site, SiteInput } from "../types";
 import { dateTime } from "../types";
+const session = useSession();
 const rows = ref<Site[]>([]),
   loading = ref(false),
   busy = ref(false),
@@ -127,30 +129,53 @@ function confirmSave() {
     },
   });
 }
-function remove(s: Site) {
+function confirmDelete(title: string, content: string, action: () => Promise<void>) {
   const d = dialog.error({
     class: "!mt-30",
     maskClosable: false,
     closeOnEsc: false,
     onClose: () => !d.loading,
     onNegativeClick: () => !d.loading,
-    title: "删除站点",
-    content: `确认永久删除 ${s.primary_domain}？配置和静态站点文件将被删除；启用 Cloudflare 时也会删除主域名指向本源站的解析，无法撤销。`,
-    positiveText: "永久删除",
+    title,
+    content,
+    positiveText: title,
     negativeText: "取消",
     onPositiveClick: async () => {
       if (d.loading) return false;
       d.loading = true;
       try {
-        await api("/sites/" + s.id, "DELETE");
-        message.success("站点已删除");
-        await load();
+        await action();
       } catch (e) {
         message.error((e as Error).message);
         return false;
       } finally { d.loading = false; }
     },
   });
+}
+function removeSite(s: Site) {
+  const files = s.type === "static" ? "和静态文件" : "";
+  const dnsHint = session.cloudflareEnabled
+    ? "Cloudflare 解析会保留。如需清理解析，请先取消并选择“删除解析”。"
+    : "";
+  confirmDelete(
+    "删除站点",
+    `永久删除 ${s.primary_domain} 的本地站点配置${files}？${dnsHint}`,
+    async () => {
+      await api("/sites/" + s.id, "DELETE");
+      message.success("站点已删除");
+      await load();
+    },
+  );
+}
+function removeDNS(s: Site) {
+  confirmDelete(
+    "删除 Cloudflare 解析",
+    `删除 ${s.primary_domain} 指向本源站的 DNS 记录？本地站点会保留，再次保存站点时会重新同步解析。`,
+    async () => {
+      await api("/sites/" + s.id + "/cloudflare-dns", "DELETE");
+      message.success("Cloudflare 解析已清理");
+    },
+  );
 }
 function choose(s: Site) {
   uploadSite.value = s;
@@ -293,11 +318,18 @@ onMounted(load);
                     @click="choose(s)"
                     ><template #icon><app-icon name="lucide:upload" /></template>上传 ZIP</n-button
                   ><n-button
+                    v-if="session.cloudflareEnabled"
                     size="small"
                     quaternary
                     type="error"
-                    @click="remove(s)"
-                    ><template #icon><app-icon name="lucide:trash-2" /></template>删除</n-button
+                    @click="removeDNS(s)"
+                    >删除解析</n-button
+                  ><n-button
+                    size="small"
+                    quaternary
+                    type="error"
+                    @click="removeSite(s)"
+                    ><template #icon><app-icon name="lucide:trash-2" /></template>删除站点</n-button
                   >
                 </div>
               </td>

@@ -80,8 +80,7 @@ async function changePassword() {
         >
       </nav>
       <div class="sidebar-foot">
-        <span class="status-dot"></span>
-        <small>投放链接控制台</small>
+        <span class="status-dot"><small>投放链接控制台</small></span>
       </div>
     </aside>
     <div class="main">
