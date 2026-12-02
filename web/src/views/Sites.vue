@@ -19,6 +19,7 @@ import { api, APIError, redirectRuleURL } from "../api";
 import { useSession } from "../session";
 import RedirectFields from "../components/RedirectFields.vue";
 import RedirectPathEditor from "../components/RedirectPathEditor.vue";
+import { redirectRulePath, splitRedirectSource } from "../redirectSource";
 import type { RedirectRule, Site, SiteInput } from "../types";
 import { dateTime } from "../types";
 const session = useSession();
@@ -63,14 +64,7 @@ const uploadSite = ref<Site | null>(null),
   file = ref<File | null>(null),
   uploadOpen = ref(false);
 const creatingRedirect = computed(() => !editing.value && form.type === "redirect");
-const sourceAddress = computed(() => {
-  const address = form.primary_domain.trim().replace(/^https?:\/\//i, "");
-  const slash = address.indexOf("/");
-  return {
-    domain: (slash < 0 ? address : address.slice(0, slash)).toLowerCase(),
-    path: slash < 0 ? "" : address.slice(slash),
-  };
-});
+const sourceAddress = computed(() => splitRedirectSource(form.primary_domain));
 const appendTo = computed(() => creatingRedirect.value
   ? rows.value.find(s => s.type === "redirect" && s.primary_domain === sourceAddress.value.domain)
   : undefined);
@@ -129,7 +123,9 @@ async function save() {
       preserve_query: form.type === "redirect" && !!form.redirect_url && form.preserve_query,
       // 只改站点设置时让服务端沿用最新规则，避免覆盖其他窗口的路径修改。
       redirect_rules: editing.value && !rulesChanged ? undefined : form.redirect_rules.map(rule => ({
-        ...rule, name: rule.name?.trim() || form.name.trim(),
+        ...rule,
+        path: editing.value && form.type === "redirect" ? redirectRulePath(rule.path, editing.value) : rule.path,
+        name: rule.name?.trim() || form.name.trim(),
       })),
       // 新建时由服务端按 Cloudflare 配置决定是否启用灵活模式。
       ssl: !editing.value && form.ssl ? undefined : form.ssl,
@@ -492,7 +488,7 @@ onMounted(load);
             { label: '302 跳转', value: 'redirect' },
             { label: '静态 HTML', value: 'static' },
           ]" /></n-form-item>
-      <n-form-item :label="creatingRedirect ? '来源地址（域名或域名/路径）' : '主域名（创建后不可修改）'">
+      <n-form-item :label="creatingRedirect ? '来源地址（域名或完整链接）' : '主域名（创建后不可修改）'">
         <n-input v-model:value="form.primary_domain" :disabled="!!editing"
           :placeholder="creatingRedirect ? 'example.com/10009' : 'example.com'" />
       </n-form-item>

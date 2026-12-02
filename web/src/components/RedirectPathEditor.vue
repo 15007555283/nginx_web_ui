@@ -2,6 +2,7 @@
 import { reactive, shallowRef } from "vue";
 import { NAlert, NButton, NCheckbox, NFormItem, NInput, NModal } from "naive-ui";
 import { api, redirectRuleURL } from "../api";
+import { redirectRulePath } from "../redirectSource";
 import type { RedirectRule, Site } from "../types";
 
 const props = defineProps<{ site: Site; rule: RedirectRule | null }>();
@@ -21,7 +22,9 @@ async function save() {
   error.value = "";
   try {
     if (props.rule) {
-      await api(redirectRuleURL(props.site.id, props.rule.path), "PUT", draft);
+      await api(redirectRuleURL(props.site.id, props.rule.path), "PUT", {
+        ...draft, path: redirectRulePath(draft.path, props.site),
+      });
     } else {
       await api("/sites/" + props.site.id + "/default-redirect", "PUT", { name: draft.name, target: draft.target, preserve_query: draft.preserve_query });
     }
@@ -42,7 +45,7 @@ async function save() {
       <n-form-item label="站点名称">
         <n-input v-model:value="draft.name" :disabled="saving" maxlength="120" placeholder="例如：10009_PWA" />
       </n-form-item>
-      <n-form-item v-if="rule" label="来源路径">
+      <n-form-item v-if="rule" label="来源路径（可粘贴本站链接）">
         <n-input v-model:value="draft.path" :disabled="saving" placeholder="/10009" />
       </n-form-item>
       <n-form-item label="跳转目标地址">

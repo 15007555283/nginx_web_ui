@@ -14,7 +14,7 @@ const emptyRule = (): RedirectRule => ({ path: "", target: "", preserve_query: t
   </n-form-item>
   <p class="muted hint">未匹配路径时使用默认地址。留空时，只有下方配置的路径会跳转，其他路径返回 404。</p>
   <n-checkbox v-if="fallback" v-model:checked="preserveQuery" class="mb">默认跳转保留查询参数</n-checkbox>
-  <n-form-item label="路径规则（精确匹配）">
+  <n-form-item label="路径规则（可粘贴本站链接，只匹配路径）">
     <div class="rules">
       <n-dynamic-input v-model:value="rules" :on-create="emptyRule">
         <template #create-button-default>添加路径规则</template>
