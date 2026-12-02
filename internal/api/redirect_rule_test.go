@@ -116,34 +116,43 @@ func TestLegacyDefaultAndNamedRows(t *testing.T) {
 	base := "/api/sites/" + s.ID
 	defaultURL := base + "/default-redirect"
 	route := base + "/redirect-rule?path=/10010"
-	named := site.RedirectRule{Name: "10010_PWA", Path: "/10010", Target: "https://updated.example/"}
+	named := site.RedirectRule{Name: "10010_PWA", Path: "/10010", Target: "https://updated.example/", PreserveQuery: true}
 	expect(t, request(t, r, "PUT", route, named, cookie), 200)
 	named.SortOrder = s.RedirectRules[0].SortOrder
 	// 不识别名称字段的客户端也能继续保存目标，不能抹掉名称。
 	expect(t, request(t, r, "PUT", route, map[string]string{"path": named.Path, "target": named.Target}, cookie), 200)
+	expect(t, request(t, r, "PUT", defaultURL, map[string]any{"name": "默认站点", "target": "https://fallback.example/", "preserve_query": true}, cookie), 200)
 	expect(t, request(t, r, "PUT", defaultURL, map[string]string{"name": "默认站点", "target": "https://fallback.example/"}, cookie), 200)
-	check := func(fallback string) {
+	check := func(fallback string, preserve bool) {
 		t.Helper()
 		v, err := a.Sites.Get(s.ID)
 		wantFirst := site.RedirectRule{Name: "旧名称", Path: "/10009", Target: "https://one.example/", SortOrder: s.RedirectRules[1].SortOrder}
-		if err != nil || v.RedirectURL != fallback || !slices.Equal(v.RedirectRules, []site.RedirectRule{named, wantFirst}) {
+		if err != nil || v.RedirectURL != fallback || v.PreserveQuery != preserve || !slices.Equal(v.RedirectRules, []site.RedirectRule{named, wantFirst}) {
 			t.Fatal("独立行的名称或跳转有误", v, err)
 		}
 	}
-	check("https://fallback.example/")
+	check("https://fallback.example/", true)
+	// 旧版域名设置提交完整路径列表时也会省略参数选项。
+	expect(t, request(t, r, "PUT", base, map[string]any{
+		"name": "默认站点", "primary_domain": s.PrimaryDomain, "type": "redirect", "redirect_url": "https://fallback.example/",
+		"redirect_rules": []map[string]string{{"path": "/10009", "target": "https://one.example/"}, {"path": named.Path, "target": named.Target}},
+	}, cookie), 200)
+	check("https://fallback.example/", true)
+	named.PreserveQuery = false
+	expect(t, request(t, r, "PUT", route, named, cookie), 200)
 	expect(t, request(t, r, "DELETE", defaultURL, nil, cookie), 200)
-	check("")
+	check("", false)
 	config, err := os.ReadFile(filepath.Join(a.Config.Nginx.ConfigDir, s.PrimaryDomain+".conf"))
 	if err != nil || !strings.Contains(string(config), "return 404;") || strings.Count(string(config), "return 302") != 2 {
 		t.Fatal("清理默认跳转后的 Nginx 配置有误", string(config), err)
 	}
 	expect(t, request(t, r, "DELETE", defaultURL, nil, cookie), 404)
-	manual := site.Input{Name: "手动创建", PrimaryDomain: s.PrimaryDomain, Type: "redirect", RedirectURL: "https://manual.example/"}
+	manual := site.Input{Name: "手动创建", PrimaryDomain: s.PrimaryDomain, Type: "redirect", RedirectURL: "https://manual.example/", PreserveQuery: true}
 	expect(t, request(t, r, "POST", "/api/sites", manual, cookie), 200)
 	expect(t, request(t, r, "POST", "/api/sites", manual, cookie), 409)
-	check(manual.RedirectURL)
+	check(manual.RedirectURL, true)
 	expect(t, request(t, r, "DELETE", base+"?confirm_version="+url.QueryEscape(s.UpdatedAt.Format(time.RFC3339Nano)), nil, cookie), 409)
-	check(manual.RedirectURL)
+	check(manual.RedirectURL, true)
 }
 
 func TestFinalPathDNSCleanup(t *testing.T) {

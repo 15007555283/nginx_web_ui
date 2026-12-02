@@ -81,8 +81,9 @@ func (a *App) siteRoutes(r *gin.Engine) {
 				return
 			}
 			in.SSL = previous.SSL
+			in.PreserveQuery = previous.PreserveQuery
 		}
-		if !Decode(c, &in) {
+		if !decodeSiteInput(c, &in, previous.RedirectRules) {
 			return
 		}
 		if id == "" && in.Type == "redirect" {
@@ -117,8 +118,8 @@ func (a *App) siteRoutes(r *gin.Engine) {
 		key := client.SyncKey(in.SSL)
 		in.CloudflareSyncKey = key
 		needSync := a.Config.Cloudflare.Active() && previous.CloudflareSyncKey != key
-		routingChanged := previous.RedirectURL != in.RedirectURL || !slices.EqualFunc(previous.RedirectRules, in.RedirectRules, func(a, b site.RedirectRule) bool {
-			return a.Name == b.Name && a.Path == b.Path && a.Target == b.Target
+		routingChanged := previous.RedirectURL != in.RedirectURL || previous.PreserveQuery != in.PreserveQuery || !slices.EqualFunc(previous.RedirectRules, in.RedirectRules, func(a, b site.RedirectRule) bool {
+			return a.Name == b.Name && a.Path == b.Path && a.Target == b.Target && a.PreserveQuery == b.PreserveQuery
 		})
 		if needSync && id != "" && previous.SSL == in.SSL && routingChanged {
 			switch previous.CloudflareSyncKey {
@@ -213,6 +214,36 @@ func (a *App) siteRoutes(r *gin.Engine) {
 	g.POST("/:id/upload", a.upload)
 }
 
+// 旧客户端批量编辑路径时可能省略参数选项。按原路径继承，显式 false 仍可关闭。
+func decodeSiteInput(c *gin.Context, in *site.Input, previous []site.RedirectRule) bool {
+	body := struct {
+		*site.Input
+		Rules []struct {
+			site.RedirectRule
+			PreserveQuery *bool `json:"preserve_query"`
+		} `json:"redirect_rules"`
+	}{Input: in}
+	if !Decode(c, &body) {
+		return false
+	}
+	if body.Rules != nil {
+		preserved := make(map[string]bool, len(previous))
+		for _, rule := range previous {
+			preserved[rule.Path] = rule.PreserveQuery
+		}
+		in.RedirectRules = make([]site.RedirectRule, len(body.Rules))
+		for i, item := range body.Rules {
+			rule := item.RedirectRule
+			rule.PreserveQuery = preserved[rule.Path]
+			if item.PreserveQuery != nil {
+				rule.PreserveQuery = *item.PreserveQuery
+			}
+			in.RedirectRules[i] = rule
+		}
+	}
+	return true
+}
+
 // 按原路径定位规则，再用最新站点配置落盘，其他行的并发修改会保留。
 func (a *App) changeRedirectRule(c *gin.Context) {
 	a.siteSaveMu.Lock()
@@ -237,7 +268,7 @@ func (a *App) changeRedirectRule(c *gin.Context) {
 		}
 		in.RedirectRules = slices.Delete(in.RedirectRules, i, i+1)
 	} else {
-		rule := site.RedirectRule{Name: s.RedirectRules[i].Name}
+		rule := site.RedirectRule{Name: s.RedirectRules[i].Name, PreserveQuery: s.RedirectRules[i].PreserveQuery}
 		if !Decode(c, &rule) {
 			return
 		}
@@ -273,10 +304,11 @@ func (a *App) changeDefaultRedirect(c *gin.Context) {
 		}
 		in.RedirectURL = ""
 	} else {
-		var body struct {
-			Name   string `json:"name"`
-			Target string `json:"target"`
-		}
+		body := struct {
+			Name          string `json:"name"`
+			Target        string `json:"target"`
+			PreserveQuery bool   `json:"preserve_query"`
+		}{PreserveQuery: s.PreserveQuery}
 		if !Decode(c, &body) {
 			return
 		}
@@ -285,6 +317,7 @@ func (a *App) changeDefaultRedirect(c *gin.Context) {
 			return
 		}
 		in.Name, in.RedirectURL = body.Name, body.Target
+		in.PreserveQuery = body.PreserveQuery
 	}
 	if _, err := a.Nginx.Save(c.Request.Context(), s.ID, in); err != nil {
 		siteError(c, err)
@@ -321,6 +354,7 @@ func (a *App) addRedirectToDomain(c *gin.Context, addition site.Input) bool {
 				return true
 			}
 			in.Name, in.RedirectURL = addition.Name, addition.RedirectURL
+			in.PreserveQuery = addition.PreserveQuery
 		}
 		v, err := a.Nginx.Save(c.Request.Context(), s.ID, in)
 		if err != nil {

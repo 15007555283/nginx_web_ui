@@ -10,6 +10,7 @@ export interface RedirectRule {
   name?: string;
   path: string;
   target: string;
+  preserve_query?: boolean;
 }
 export interface Site {
   sort_order?: number;
@@ -19,6 +20,7 @@ export interface Site {
   domains: string[];
   type: "redirect" | "static";
   redirect_url: string;
+  preserve_query: boolean;
   redirect_rules?: RedirectRule[];
   enabled: boolean;
   ssl: boolean;
@@ -27,7 +29,7 @@ export interface Site {
 }
 export type SiteInput = Pick<
   Site,
-  "name" | "primary_domain" | "type" | "redirect_url" | "ssl"
+  "name" | "primary_domain" | "type" | "redirect_url" | "preserve_query" | "ssl"
 > & { redirect_rules: RedirectRule[] };
 export interface Command {
   skipped: boolean;

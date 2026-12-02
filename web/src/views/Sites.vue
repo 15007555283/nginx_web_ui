@@ -37,6 +37,7 @@ const initial = (): SiteInput => ({
   primary_domain: "",
   type: "redirect",
   redirect_url: "",
+  preserve_query: true,
   redirect_rules: [],
   ssl: true,
 });
@@ -99,6 +100,7 @@ function edit(s: Site | null) {
           primary_domain: s.primary_domain,
           type: s.type,
           redirect_url: s.redirect_url,
+          preserve_query: s.redirect_url ? s.preserve_query : true,
           redirect_rules: (s.redirect_rules ?? []).map(rule => ({ ...rule, name: rule.name || s.name })),
           ssl: s.ssl ?? false,
         }
@@ -119,10 +121,12 @@ async function save() {
       form.redirect_rules.some((rule, i) => {
         const previous = previousRules[i];
         return rule.path !== previous.path || rule.target !== previous.target ||
+          !!rule.preserve_query !== !!previous.preserve_query ||
           rule.name !== (previous.name || editing.value?.name);
       });
     const body = {
       ...form,
+      preserve_query: form.type === "redirect" && !!form.redirect_url && form.preserve_query,
       // 只改站点设置时让服务端沿用最新规则，避免覆盖其他窗口的路径修改。
       redirect_rules: editing.value && !rulesChanged ? undefined : form.redirect_rules.map(rule => ({
         ...rule, name: rule.name?.trim() || form.name.trim(),
@@ -135,8 +139,9 @@ async function save() {
       body.primary_domain = domain;
       body.name = form.name.trim() || domain;
       if (path) {
-        body.redirect_rules = [{ name: body.name, path, target: form.redirect_url }];
+        body.redirect_rules = [{ name: body.name, path, target: form.redirect_url, preserve_query: form.preserve_query }];
         body.redirect_url = "";
+        body.preserve_query = false;
       }
     }
     await api(
@@ -496,11 +501,15 @@ onMounted(load);
         <n-input v-model:value="form.name" maxlength="120"
           :placeholder="creatingRedirect ? '默认使用域名' : '例如：产品官网'" />
       </n-form-item>
-      <n-form-item v-if="creatingRedirect" label="跳转目标地址">
-        <n-input v-model:value="form.redirect_url" placeholder="https://target.example.com" />
-      </n-form-item>
+      <template v-if="creatingRedirect">
+        <n-form-item label="跳转目标地址">
+          <n-input v-model:value="form.redirect_url" placeholder="https://target.example.com" />
+        </n-form-item>
+        <n-checkbox v-model:checked="form.preserve_query" class="mb">保留查询参数</n-checkbox>
+      </template>
       <RedirectFields v-else-if="form.type === 'redirect'"
         v-model:fallback="form.redirect_url"
+        v-model:preserve-query="form.preserve_query"
         v-model:rules="form.redirect_rules"
       /><n-alert v-else type="info" class="mb"
         >保存后可上传 ZIP。目录层级原样保留，不自动寻找 dist 或

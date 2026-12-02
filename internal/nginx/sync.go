@@ -23,6 +23,19 @@ type SyncResult struct {
 // 只接受控制台能够完整表达的配置；未知指令必须拒绝，避免后续编辑丢失行为。
 var configToken = regexp.MustCompile(`^(?:\s+|#[^\n]*(?:\n|$)|"[^"\\\r\n]*"|'[^'\\\r\n]*'|[{};]|[^\s{};#"'\\]+)`)
 
+// 只有条件分支和无参数分支指向同一目标时，才能还原成面板的参数选项。
+func readQueryGuard(tokens []string) ([]string, bool, error) {
+	if len(tokens) == 0 || tokens[0] != "if" {
+		return tokens, false, nil
+	}
+	if len(tokens) < 12 || !slices.Equal(tokens[:5], []string{"if", "($is_args)", "{", "return", "302"}) ||
+		!slices.Equal(tokens[6:10], []string{";", "}", "return", "302"}) || tokens[11] != ";" ||
+		tokens[5] != targetWithArgs(tokens[10]) {
+		return nil, false, errors.New("不支持此条件跳转")
+	}
+	return tokens[8:], true, nil
+}
+
 func parseSite(data []byte, filename, wwwroot string) (site.Input, error) {
 	in := site.Input{Enabled: !strings.HasSuffix(filename, ".disabled")}
 	var tokens []string
@@ -46,25 +59,47 @@ func parseSite(data []byte, filename, wwwroot string) (site.Input, error) {
 	tokens = tokens[2 : len(tokens)-1]
 	directives := map[string][]string{}
 	for len(tokens) > 0 {
+		if tokens[0] == "if" {
+			var err error
+			tokens, in.PreserveQuery, err = readQueryGuard(tokens)
+			if err != nil {
+				return in, err
+			}
+		}
 		key := tokens[0]
 		if len(tokens) >= 3 && key == "location" && tokens[1] == "=" {
-			if len(tokens) < 9 || !slices.Equal(tokens[3:6], []string{"{", "return", "302"}) || tokens[7] != ";" || tokens[8] != "}" {
+			if len(tokens) < 4 || tokens[3] != "{" {
+				return in, errors.New("无效的精确路径配置")
+			}
+			body, preserve, err := readQueryGuard(tokens[4:])
+			if err != nil {
+				return in, err
+			}
+			if len(body) < 5 || !slices.Equal(body[:2], []string{"return", "302"}) || body[3] != ";" || body[4] != "}" {
 				return in, errors.New("精确路径仅支持单条 302 跳转")
 			}
-			in.RedirectRules = append(in.RedirectRules, site.RedirectRule{Path: tokens[2], Target: tokens[6]})
-			tokens = tokens[9:]
+			in.RedirectRules = append(in.RedirectRules, site.RedirectRule{Path: tokens[2], Target: body[2], PreserveQuery: preserve})
+			tokens = body[5:]
 			continue
 		}
 		if _, exists := directives[key]; exists {
 			return in, errors.New("不支持重复指令: " + key)
 		}
 		if key == "location" {
-			end := slices.Index(tokens, "}")
-			if end < 3 || tokens[1] != "/" || tokens[2] != "{" {
+			if len(tokens) < 3 || tokens[1] != "/" || tokens[2] != "{" {
 				return in, errors.New("不支持此 location 规则")
 			}
-			directives[key] = tokens[3:end]
-			tokens = tokens[end+1:]
+			body, preserve, err := readQueryGuard(tokens[3:])
+			if err != nil {
+				return in, err
+			}
+			end := slices.Index(body, "}")
+			if end < 0 {
+				return in, errors.New("location 规则未闭合")
+			}
+			in.PreserveQuery = preserve
+			directives[key] = body[:end]
+			tokens = body[end+1:]
 			continue
 		}
 		switch key {

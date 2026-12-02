@@ -14,10 +14,11 @@ import (
 )
 
 type RedirectRule struct {
-	Name      string `json:"name,omitempty"`
-	Path      string `json:"path"`
-	Target    string `json:"target"`
-	SortOrder int64  `json:"sort_order,omitempty"`
+	Name          string `json:"name,omitempty"`
+	Path          string `json:"path"`
+	Target        string `json:"target"`
+	PreserveQuery bool   `json:"preserve_query"`
+	SortOrder     int64  `json:"sort_order,omitempty"`
 }
 
 // 本地配置删除后，仅保留重试 DNS 所需的原账户和源站范围。
@@ -34,6 +35,7 @@ type Site struct {
 	Domains           []string       `json:"domains"`
 	Type              string         `json:"type"`
 	RedirectURL       string         `json:"redirect_url"`
+	PreserveQuery     bool           `json:"preserve_query"`
 	RedirectRules     []RedirectRule `json:"redirect_rules,omitempty"`
 	SortOrder         int64          `json:"sort_order,omitempty"`
 	CloudflareSyncKey string         `json:"cloudflare_sync_key,omitempty"`
@@ -49,6 +51,7 @@ type Input struct {
 	Domains           []string       `json:"domains"`
 	Type              string         `json:"type"`
 	RedirectURL       string         `json:"redirect_url"`
+	PreserveQuery     bool           `json:"preserve_query"`
 	RedirectRules     []RedirectRule `json:"redirect_rules"`
 	CloudflareSyncKey string         `json:"-"`
 	Enabled           bool           `json:"enabled"`
@@ -57,7 +60,7 @@ type Input struct {
 func (s Site) Input() Input {
 	return Input{
 		Name: s.Name, PrimaryDomain: s.PrimaryDomain, Domains: s.Domains,
-		Type: s.Type, RedirectURL: s.RedirectURL, RedirectRules: s.RedirectRules,
+		Type: s.Type, RedirectURL: s.RedirectURL, PreserveQuery: s.PreserveQuery, RedirectRules: s.RedirectRules,
 		Enabled: s.Enabled, SSL: s.SSL, CloudflareSyncKey: s.CloudflareSyncKey,
 	}
 }
@@ -134,6 +137,9 @@ func Validate(in Input) (Input, error) {
 		in.RedirectRules = nil
 	default:
 		return in, errors.New("站点类型仅支持 redirect/static")
+	}
+	if in.RedirectURL == "" {
+		in.PreserveQuery = false
 	}
 	return in, nil
 }
@@ -217,6 +223,7 @@ func Prepare(rows []Site, id string, in Input) (Site, error) {
 	now := time.Now()
 	out := Site{SSL: in.SSL, ID: id, Name: in.Name, PrimaryDomain: in.PrimaryDomain, Domains: in.Domains, Type: in.Type, RedirectURL: in.RedirectURL, Enabled: in.Enabled, CreatedAt: now, UpdatedAt: now}
 	out.RedirectRules = slices.Clone(in.RedirectRules)
+	out.PreserveQuery = in.PreserveQuery
 	out.CloudflareSyncKey = in.CloudflareSyncKey
 	found := id == ""
 	var previous Site

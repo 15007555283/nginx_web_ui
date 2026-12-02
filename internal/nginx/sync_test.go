@@ -57,6 +57,44 @@ func TestEmptyRedirectConfigRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPreserveQueryRedirect(t *testing.T) {
+	for _, tc := range []struct{ target, expression string }{
+		{"https://kkk.hhh.com", "https://kkk.hhh.com?$args"},
+		{"https://target.example/page#part?x", "https://target.example/page?$args#part?x"},
+		{"https://target.example/?fixed=%26#part", "https://target.example/?fixed=%26&$args#part"},
+		{"https://target.example/?", "https://target.example/?$args"},
+		{"https://target.example/?x=1&", "https://target.example/?x=1&$args"},
+	} {
+		s := site.Site{Name: "参数跳转", PrimaryDomain: "example.com", Type: "redirect", RedirectURL: tc.target, PreserveQuery: true}
+		for _, rules := range [][]site.RedirectRule{nil, {
+			{Path: "/1002", Target: tc.target, PreserveQuery: true},
+			{Path: "/fixed", Target: tc.target},
+		}} {
+			s.RedirectRules = rules
+			data, err := Generate(s, "/www")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if len(rules) > 0 {
+				want++
+			}
+			if strings.Count(string(data), `return 302 "`+tc.expression+`";`) != want ||
+				strings.Count(string(data), `return 302 "`+tc.target+`";`) != 1+len(rules) {
+				t.Fatalf("带参数或无参数的跳转配置有误：%s", data)
+			}
+			in, err := parseSite(data, "example.com.conf", "/www")
+			if err != nil || !in.PreserveQuery || in.RedirectURL != tc.target || !slices.Equal(rules, in.RedirectRules) {
+				t.Fatalf("同步参数设置失败：%+v %v", in, err)
+			}
+			changed := strings.Replace(string(data), tc.expression, "https://other.example/?$args", 1)
+			if _, err := parseSite([]byte(changed), "example.com.conf", "/www"); err == nil {
+				t.Fatal("同步时忽略了条件分支的目标差异")
+			}
+		}
+	}
+}
+
 func TestSync(t *testing.T) {
 	m, runner := manager(t)
 	redirect := "# existing\nserver { server_name example.com www.example.com; return 302 'https://target.com/a?x=1&y=2'; listen 80; }"

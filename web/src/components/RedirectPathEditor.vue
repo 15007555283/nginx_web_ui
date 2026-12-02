@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { reactive, shallowRef } from "vue";
-import { NAlert, NButton, NFormItem, NInput, NModal } from "naive-ui";
+import { NAlert, NButton, NCheckbox, NFormItem, NInput, NModal } from "naive-ui";
 import { api, redirectRuleURL } from "../api";
 import type { RedirectRule, Site } from "../types";
 
@@ -10,6 +10,7 @@ const draft = reactive({
   name: props.rule?.name || props.site.name,
   path: props.rule?.path ?? "",
   target: props.rule?.target ?? props.site.redirect_url,
+  preserve_query: (props.rule ? props.rule.preserve_query : props.site.preserve_query) ?? false,
 });
 const saving = shallowRef(false);
 const error = shallowRef("");
@@ -22,7 +23,7 @@ async function save() {
     if (props.rule) {
       await api(redirectRuleURL(props.site.id, props.rule.path), "PUT", draft);
     } else {
-      await api("/sites/" + props.site.id + "/default-redirect", "PUT", { name: draft.name, target: draft.target });
+      await api("/sites/" + props.site.id + "/default-redirect", "PUT", { name: draft.name, target: draft.target, preserve_query: draft.preserve_query });
     }
     emit("saved");
   } catch (e) {
@@ -47,6 +48,7 @@ async function save() {
       <n-form-item label="跳转目标地址">
         <n-input v-model:value="draft.target" :disabled="saving" placeholder="https://target.example.com" />
       </n-form-item>
+      <n-checkbox v-model:checked="draft.preserve_query" :disabled="saving" class="mb">保留查询参数</n-checkbox>
       <n-alert v-if="error" type="error">{{ error }}</n-alert>
       <div class="form-actions">
         <n-button quaternary :disabled="saving" @click="emit('settings')">域名设置</n-button>
