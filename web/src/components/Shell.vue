@@ -79,9 +79,6 @@ async function changePassword() {
           ><app-icon class="nav-icon" :name="item.icon" :size="20" />{{ item.label }}</router-link
         >
       </nav>
-      <div class="sidebar-foot">
-        <span class="status-dot"><small>投放链接控制台</small></span>
-      </div>
     </aside>
     <div class="main">
       <header class="topbar">
