@@ -57,6 +57,36 @@ func TestEmptyRedirectConfigRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLongRedirectRoundTrip(t *testing.T) {
+	const prefix = "https://target.example/?fixed="
+	// 让 $args 和多字节字符分别跨过分段边界。
+	base := prefix + strings.Repeat("a", 3996-len(prefix))
+	target := base + "#" + strings.Repeat("推广", 2000)
+	s := site.Site{Name: "长链接", PrimaryDomain: "example.com", Type: "redirect",
+		RedirectURL: target, PreserveQuery: true}
+	for _, rules := range [][]site.RedirectRule{nil, {
+		{Path: "/fixed", Target: target}, {Path: "/query", Target: target, PreserveQuery: true},
+	}} {
+		s.RedirectRules = rules
+		data, err := Generate(s, "/www")
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := string(data)
+		if !strings.Contains(config, "set "+redirectPartName(1)) {
+			t.Fatal("长目标未分段")
+		}
+		in, err := parseSite(data, "example.com.conf", "/www")
+		if err != nil || in.RedirectURL != target || !in.PreserveQuery || !slices.Equal(in.RedirectRules, rules) {
+			t.Fatalf("长目标同步有误：%v", err)
+		}
+		altered := strings.Replace(config, redirectPartName(0)+redirectPartName(1), redirectPartName(1)+redirectPartName(0), 1)
+		if _, err := parseSite([]byte(altered), "example.com.conf", "/www"); err == nil {
+			t.Fatal("错误接受了引用乱序的跳转片段")
+		}
+	}
+}
+
 func TestPreserveQueryRedirect(t *testing.T) {
 	for _, tc := range []struct{ target, expression string }{
 		{"https://kkk.hhh.com", "https://kkk.hhh.com?$args"},

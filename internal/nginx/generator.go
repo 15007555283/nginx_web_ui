@@ -5,6 +5,7 @@ import (
 	"nginx_web_ui/internal/site"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 )
 
 func quote(s string) string {
@@ -29,16 +30,45 @@ func targetWithArgs(target string) string {
 	return result
 }
 
+func redirectPartName(index int) string {
+	return fmt.Sprintf("$nginx_web_ui_redirect_%d", index)
+}
+
+// Nginx 配置解析器的单个参数缓冲区为 4096 字节，长目标分段赋值后再拼接。
+func redirectReturn(expr, indent string) string {
+	const partSize = 4000
+	var config, refs strings.Builder
+	if len(expr) > partSize {
+		for i := 0; len(expr) > 0; i++ {
+			end := min(len(expr), partSize)
+			// 每段必须是完整的 UTF-8 文本，且不能拆开程序插入的 $args。
+			for end < len(expr) && !utf8.RuneStart(expr[end]) {
+				end++
+			}
+			if pos := strings.LastIndexByte(expr[:end], '$'); pos >= 0 && end-pos < len("$args") {
+				end = pos + len("$args")
+			}
+			name := redirectPartName(i)
+			fmt.Fprintf(&config, "%sset %s \"%s\";\n", indent, name, expr[:end])
+			refs.WriteString(name)
+			expr = expr[end:]
+		}
+		expr = refs.String()
+	}
+	fmt.Fprintf(&config, "%sreturn 302 \"%s\";\n", indent, expr)
+	return config.String()
+}
+
 func redirectDirectives(target string, preserveQuery bool, indent string) string {
 	if target == "" {
 		return indent + "return 404;\n"
 	}
-	fallback := indent + "return 302 " + quote(target) + ";\n"
+	// 目标已通过 site.Validate，表达式中只有程序插入的 $args 可被展开。
+	fallback := redirectReturn(target, indent)
 	if !preserveQuery {
 		return fallback
 	}
-	// target 已由 site.Validate 校验，表达式中只有程序插入的 $args 可被展开。
-	return indent + "if ($is_args) {\n" + indent + "    return 302 \"" + targetWithArgs(target) + "\";\n" + indent + "}\n" + fallback
+	return indent + "if ($is_args) {\n" + redirectReturn(targetWithArgs(target), indent+"    ") + indent + "}\n" + fallback
 }
 
 func Generate(s site.Site, wwwroot string) ([]byte, error) {

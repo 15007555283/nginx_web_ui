@@ -23,6 +23,34 @@ type SyncResult struct {
 // 只接受控制台能够完整表达的配置；未知指令必须拒绝，避免后续编辑丢失行为。
 var configToken = regexp.MustCompile(`^(?:\s+|#[^\n]*(?:\n|$)|"[^"\\\r\n]*"|'[^'\\\r\n]*'|[{};]|[^\s{};#"'\\]+)`)
 
+// 只还原连续赋值且由紧随其后的 302 按原顺序使用的跳转片段。
+func collapseRedirectParts(tokens []string) ([]string, error) {
+	out := tokens[:0]
+	for len(tokens) > 0 {
+		if tokens[0] != "set" {
+			out = append(out, tokens[0])
+			tokens = tokens[1:]
+			continue
+		}
+		var expr, refs strings.Builder
+		for i := 0; len(tokens) > 0 && tokens[0] == "set"; i++ {
+			if len(tokens) < 4 || tokens[1] != redirectPartName(i) || tokens[3] != ";" ||
+				strings.Contains(strings.ReplaceAll(tokens[2], "$args", ""), "$") {
+				return nil, errors.New("不支持此跳转变量赋值")
+			}
+			refs.WriteString(tokens[1])
+			expr.WriteString(tokens[2])
+			tokens = tokens[4:]
+		}
+		if len(tokens) < 4 || !slices.Equal(tokens[:4], []string{"return", "302", refs.String(), ";"}) {
+			return nil, errors.New("跳转片段与 302 返回目标不一致")
+		}
+		out = append(out, "return", "302", expr.String(), ";")
+		tokens = tokens[4:]
+	}
+	return out, nil
+}
+
 // 只有条件分支和无参数分支指向同一目标时，才能还原成面板的参数选项。
 func readQueryGuard(tokens []string) ([]string, bool, error) {
 	if len(tokens) == 0 || tokens[0] != "if" {
@@ -52,6 +80,10 @@ func parseSite(data []byte, filename, wwwroot string) (site.Input, error) {
 			t = t[1 : len(t)-1]
 		}
 		tokens = append(tokens, t)
+	}
+	tokens, err := collapseRedirectParts(tokens)
+	if err != nil {
+		return in, err
 	}
 	if len(tokens) < 4 || tokens[0] != "server" || tokens[1] != "{" || tokens[len(tokens)-1] != "}" {
 		return in, errors.New("仅支持单个 server 块")

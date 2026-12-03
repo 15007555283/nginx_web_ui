@@ -68,6 +68,9 @@ func (s Site) Input() Input {
 var ErrNotFound = errors.New("站点不存在")
 var domainPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 var pathPattern = regexp.MustCompile(`^/[\pL\pN._~/-]*$`)
+var redirectQueryEscapes = strings.NewReplacer("{", "%7B", "}", "%7D", `\&`, "&")
+
+const maxRedirectURLBytes = 16 * 1024
 
 func ValidDomain(domain string) bool {
 	if len(domain) > 253 || strings.Contains(domain, "..") || !strings.Contains(domain, ".") {
@@ -111,9 +114,11 @@ func Validate(in Input) (Input, error) {
 	switch in.Type {
 	case "redirect":
 		if in.RedirectURL != "" {
-			if err := validateRedirectURL(in.RedirectURL); err != nil {
+			target, err := normalizeRedirectURL(in.RedirectURL)
+			if err != nil {
 				return in, err
 			}
+			in.RedirectURL = target
 		}
 		paths := make(map[string]bool, len(in.RedirectRules))
 		for i, rule := range in.RedirectRules {
@@ -128,9 +133,11 @@ func Validate(in Input) (Input, error) {
 				return in, fmt.Errorf("来源路径重复：%s", rule.Path)
 			}
 			paths[rule.Path] = true
-			if err := validateRedirectURL(rule.Target); err != nil {
+			target, err := normalizeRedirectURL(rule.Target)
+			if err != nil {
 				return in, fmt.Errorf("路径 %s：%w", rule.Path, err)
 			}
+			in.RedirectRules[i].Target = target
 		}
 	case "static":
 		in.RedirectURL = ""
@@ -144,20 +151,28 @@ func Validate(in Input) (Input, error) {
 	return in, nil
 }
 
-func validateRedirectURL(target string) error {
+func normalizeRedirectURL(target string) (string, error) {
 	u, err := url.Parse(target)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || len(target) > 4096 {
-		return errors.New("跳转地址必须是完整的 HTTP/HTTPS URL")
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil {
+		return "", errors.New("跳转地址必须是完整的 HTTP/HTTPS URL")
+	}
+	// 只处理查询中的广告占位符和 Markdown 转义，避免重复编码嵌套的跳转地址。
+	if query := redirectQueryEscapes.Replace(u.RawQuery); query != u.RawQuery {
+		start := strings.IndexByte(target, '?') + 1
+		target = target[:start] + query + target[start+len(u.RawQuery):]
+	}
+	if len(target) > maxRedirectURLBytes {
+		return "", fmt.Errorf("跳转地址编码后不能超过 %d 字节", maxRedirectURLBytes)
 	}
 	if strings.ContainsAny(target, " ;{}$\\\"'`") {
-		return errors.New("跳转地址包含不安全字符，请使用 URL 编码")
+		return "", errors.New("跳转地址包含不安全字符，请使用 URL 编码")
 	}
 	for _, r := range target {
 		if r < 32 || r == 127 {
-			return errors.New("跳转地址包含控制字符")
+			return "", errors.New("跳转地址包含控制字符")
 		}
 	}
-	return nil
+	return target, nil
 }
 
 type Service struct {
